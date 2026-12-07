@@ -1,0 +1,22 @@
+{
+  "1574820": {
+    "reason": "Steam详细介绍主要为图片，文本字段为空。",
+    "source_url": "https://blog.playstation.com/2024/05/21/until-thens-minigames-create-depth-out-of-simple-moments/",
+    "source_type": "发行商品牌经理在PlayStation官方博客的说明",
+    "quote": "minigames throughout the story",
+    "text": "minigames throughout the story\n来源摘要：发行方介绍剧情之间穿插日常小游戏，用于世界呈现、人物互动与节奏调节。包括售票机、游园活动和节奏交互。",
+    "primary": "复合玩法",
+    "mechanisms": [{"name": "小游戏", "role": "补充系统", "quote": "minigames throughout the story"}],
+    "summary": "叙事冒险中穿插日常小游戏，部分用于世界呈现和人物互动，部分提供节奏调节。"
+  },
+  "1010600": {
+    "reason": "Steam详细介绍主要为图片，文本字段为空。",
+    "source_url": "https://www.otakulair.com/english-visual-novel-walkthroughs/the-princess-the-stray-cat-and-matters-of-the-heart-walkthrough-harukaze-fruitbat-factory/",
+    "source_type": "英文版攻略，非官方补充资料",
+    "quote": "Trust Patricia",
+    "text": "Trust Patricia\n来源摘要：攻略按四位女主列出路线选项、存档和读档步骤，可确认存在显式选项与路线分支。",
+    "primary": "基础玩法",
+    "mechanisms": [],
+    "summary": "以阅读和路线选项为主要交互的恋爱视觉小说；依据非官方攻略补充，具体系统仍可复核。"
+  }
+}

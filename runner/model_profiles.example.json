@@ -1,0 +1,29 @@
+{
+  "pricing_checked_on": null,
+  "pricing_source": null,
+  "cheap": {
+    "provider": "private_api",
+    "model": "",
+    "endpoint": "",
+    "key_env": "HY_API_KEY",
+    "auth_header": "Authorization",
+    "auth_prefix": "Bearer ",
+    "currency": null,
+    "input_per_million": null,
+    "output_per_million": null,
+    "body_options": {}
+  },
+  "review": {
+    "provider": "private_api",
+    "model": "",
+    "endpoint": "",
+    "key_env": "HY_API_KEY",
+    "auth_header": "Authorization",
+    "auth_prefix": "Bearer ",
+    "currency": null,
+    "input_per_million": null,
+    "output_per_million": null,
+    "body_options": {}
+  },
+  "note": "Copy to model_profiles.json and configure privately. Do not commit company endpoint, model identifiers or credentials."
+}
