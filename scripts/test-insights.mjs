@@ -27,7 +27,7 @@ test('duplicate mechanisms and themes count a product once',()=>{
  const p=game(1,{themes:[{name:'悬疑'}],settings:[{name:'悬疑'}],classification:{engine:'model',mechanisms:[m('证据辩论',{quote:'missing'}),m(),m()]}});
  const rows=api.buildMechanisms([p]);assert.equal(rows[0].products.length,1);assert.equal(rows[0].themes[0].count,1);assert.equal(rows[0].years[0].count,1);
  p.classification.mechanisms.push(m('信息检索'));
- assert.equal(api.familyCounts(api.buildMechanisms([p])).find(f=>f.name==='信息与推理').count,1);
+ assert.equal(api.buildMechanisms([p]).find(r=>r.name==='逻辑推理').products.length,1);
 });
 test('market selection does not mix languages, free games or unconfirmed rules',()=>{
  const items=[game(1,{review_summary:{scope:'english_language',total_reviews:200}}),game(2,{review_summary:{scope:'english_language',total_reviews:100}}),game(3,{review_summary:{scope:'store_page_all_reviews',total_reviews:50000}}),game(4,{is_free:true,review_summary:{scope:'english_language',total_reviews:999999}}),game(5,{review_summary:{scope:'english_language',total_reviews:888888},classification:{engine:'rules',mechanisms:[m()]}})];
@@ -45,12 +45,21 @@ test('recent combinations require a recent date and two supported mechanisms',()
  const old=game(1,{year:2015,classification:{engine:'model',mechanisms:[m(),m('资源／时间分配',{quote:'Allocate time.'})]}});
  const recent=game(2,{year:2025,classification:{engine:'model',mechanisms:[m(),m('资源／时间分配',{quote:'Allocate time.'})]}});
  const single=game(3,{year:2026});
- const picks=api.selectCases(api.buildMechanisms([old,recent,single]).find(r=>r.name==='证据辩论'),'auto',2026);
+ const picks=api.selectCases(api.buildMechanisms([old,recent,single]).find(r=>r.name==='逻辑推理'),'auto',2026);
  assert.equal(picks.cases.find(c=>c.kind==='近期组合').product.appid,2);
  assert.equal(api.selectCases(api.buildMechanisms([old])[0],'auto',2026).missing.includes('近期组合'),true);
 });
 test('data import immediately changes derived counts without a model call',()=>{
  const p=game(1,{classification:{engine:'rules',mechanisms:[m()]}});assert.equal(api.coverageOf([p]).supported,0);
  p.classification.engine='model';assert.equal(api.coverageOf([p]).supported,1);assert.equal(api.buildMechanisms([p])[0].products.length,1);
+});
+test('flat labels merge synonyms without creating hierarchy',()=>{
+ const p=game(1,{classification:{engine:'model',mechanisms:[m('证据辩论'),m('逻辑推理')]}});
+ const rows=api.buildMechanisms([p]);assert.equal(rows.length,1);assert.equal(rows[0].name,'逻辑推理');assert.equal(rows[0].products.length,1);
+ assert.equal(api.hasSupportedMechanism(p,'逻辑推理'),true);assert.equal(api.mechanismLabel('训练竞赛'),'养成');assert.equal(api.mechanismLabel('饮品影响叙事'),'职业操作');
+});
+test('three-class chart excludes rule guesses and uncertain assignments',()=>{
+ const valid=game(1),rule=game(2,{classification:{engine:'rules',primary:'复合玩法',mechanisms:[m()]}}),uncertain=game(3,{classification:{engine:'model',primary:'复合玩法',uncertain:true,mechanisms:[m()]}});
+ const result=api.primaryCounts([valid,rule,uncertain]);assert.equal(result['替代类'],1);assert.equal(result['复合类'],0);assert.equal(result['待确认'],2);
 });
 console.log('PASS '+tests.length+' insight checks: '+tests.join('; '));

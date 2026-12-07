@@ -53,8 +53,8 @@ def extract(d):
     if re.search(r'time loop|repeatedly play through.{0,10}loops|stuck in.{0,30}loop',text,re.I):settings.append({'name':'时间循环','basis':'description'})
     return {'engine':'rules','version':VERSION,'status':'规则候选，未语义复核','primary':primary,'primary_hint':primary_hint,'mechanisms':signals,'themes':[{'name':label,'basis':'tag:'+tag} for tag,label in THEMES.items() if tag in tags],'settings':settings,'needs_model':True,'reason':'证据匹配只负责召回；大类与耦合关系需模型/人工判读'}
 
-PROMPT_VERSION='taxonomy-2026-12-07-v2'
-SYSTEM='只依据输入资料打标，不凭作品名或记忆补充。标签辅助题材/设定判断；玩法须有正文依据。先提取具体操作、作用及连续原句，再归纳。基础：阅读与显式选项为主；替代：操作承载叙事决策；复合：另有明确规则、目标或资源系统。仅出现解谜/小游戏等词不足以判复合，未提及不代表不存在；重叠或证据不足填待判断并标uncertain。structure_features可同时含替代玩法和复合玩法。词表外机制用其他机制并写明操作。只输出JSON，不输出推理或Markdown。格式：{"products":[{"appid":整数,"primary":"基础玩法|替代玩法|复合玩法|待判断|范围外候选","structure_features":["基础玩法|替代玩法|复合玩法"],"mechanisms":[{"name":"给定词表名称","role":"改变分支|信息推进|行动限制|补充系统|待判断","prominence":"核心|辅助|未知","operation":"简短具体操作","quote":"连续原句"}],"themes":["题材"],"settings":["设定"],"uncertain":布尔,"summary":"不超过60汉字"}]}。覆盖全部AppID，每款最多6条机制，题材/设定各最多8项；作用、地位不明用待判断/未知。'
+PROMPT_VERSION='taxonomy-2026-12-07-v3'
+SYSTEM='只依据输入资料打标，不凭作品名或记忆补充。标签辅助题材/设定判断；玩法须有正文依据。先提取具体操作、作用及连续原句，再归纳。基础：核心是阅读推进和常规剧情选项；替代：其他核心交互取代常规剧情选项；复合：常规剧情选项与其他核心玩法并存。仅出现解谜/小游戏等词不足以判复合，未提及不代表不存在；选项有无或玩法地位不明填待判断并标uncertain，阅读文字本身不算复合依据。structure_features仅记录已确认特征。词表外机制用其他机制并写明操作。只输出JSON，不输出推理或Markdown。格式：{"products":[{"appid":整数,"primary":"基础玩法|替代玩法|复合玩法|待判断|范围外候选","structure_features":["基础玩法|替代玩法|复合玩法"],"mechanisms":[{"name":"给定词表名称","role":"改变分支|信息推进|行动限制|补充系统|待判断","prominence":"核心|辅助|未知","operation":"简短具体操作","quote":"连续原句"}],"themes":["题材"],"settings":["设定"],"uncertain":布尔,"summary":"不超过60汉字"}]}。覆盖全部AppID，每款最多6条机制，题材/设定各最多8项；作用、地位不明用待判断/未知。'
 
 def compact(d,max_chars=6500):
     text=text_of(d)
