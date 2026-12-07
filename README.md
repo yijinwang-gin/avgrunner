@@ -18,7 +18,7 @@ Steam视觉小说与叙事产品研究工具：公开资料采集、公司内部
 git clone https://github.com/yijinwang-gin/avgrunner.git
 cd avgrunner/runner
 python -m pip install -r requirements.txt
-Copy-Item model_profiles.example.json model_profiles.json
+if (!(Test-Path model_profiles.json)) { Copy-Item model_profiles.example.json model_profiles.json }
 # 在本机model_profiles.json填写你已有的内部接口和模型配置；不要提交此文件。
 python setup_runner.py
 python automate.py --limit 500 --max-total-tokens 2000000
@@ -26,7 +26,7 @@ python automate.py --limit 500 --max-total-tokens 2000000
 
 setup_runner.py把HY令牌保存到系统凭据管理器；不要提交令牌或环境文件。已有同一Windows账户凭据可直接复用。公司网络需要能够访问内部HY。
 
-没有站点同步凭证时，在Sites“数据与自动化”导入runner/atlas_payload.json。当前为整库替换，运行期间避免在线新增；增量合并仍待实现。
+没有站点同步凭证时，在Sites“数据与自动化”导入runner/atlas_payload.json。导入按AppID合并、保留线上其他记录，并拒绝有HY调用却零有效模型分类的文件。分类失败与资料版本冲突会明确提示。
 
 ## 后续同步
 
@@ -37,7 +37,7 @@ setup_runner.py把HY令牌保存到系统凭据管理器；不要提交令牌或
 ## 检查
 
 ```powershell
-python -m unittest discover -s runner -p test_pipeline.py
+python -m unittest discover -s runner -p 'test_*.py'
 ```
 
 测试不连接内部HY、不产生模型费用。运行器已显式使用UTF-8读写，兼容Windows默认GBK环境。
@@ -51,3 +51,7 @@ python -m unittest discover -s runner -p test_pipeline.py
 公开版本包含网站业务源码及本地运行器，不包含托管工具内部的connector-preview会话/RPC脚手架。本项目不使用外部connector调用；公开版本Vite配置仅保留应用、Sites和Cloudflare插件。线上Sites仍使用其原有托管构建配置。
 
 公开仓库仅保留业务代码与普通Vinext/Cloudflare配置，内部安装和会话脚本均已排除。内部接口配置请从你原有运行器保留并在本机复用，示例配置不含公司服务地址。公开源码的网页预览未在此次上传中验证；线上网站未改动。
+
+## 本次修复后的第一步
+
+已有旧缓存时，先在原运行目录执行 `python automate.py --recover-only --no-sync`。这不联网、不调用HY，输出recovery_report.json；不要先重跑500款。详见runner/START-HERE.md。

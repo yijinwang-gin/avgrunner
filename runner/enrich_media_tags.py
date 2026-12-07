@@ -23,5 +23,11 @@ def main():
     T=json.loads((ROOT/'tag_clusters.json').read_text(encoding='utf-8-sig'))
     for c in T['clusters']:c['tags_zh']=[names.get(t,t) for t in c['tags']];c['label_zh']=' / '.join(c['tags_zh'][:3])
     out={'products':D,'analysis':json.loads((ROOT/'analysis.json').read_text(encoding='utf-8-sig')),'clusters':T,'tag_translations':names,'metadata':{'version':'2026-12-07-images-zh-v1','products':len(D),'covers':sum(bool(d['images']['cover']) for d in D),'screenshots':screens,'unique_tags':len(names),'localized_tags':sum(t in names and names[t]!=t for t in names),'tag_translation_source':'https://store.steampowered.com/tagdata/populartags/schinese','image_source':'Steam store appdetails; original CDN image URLs retained','hy_calls':json.loads((ROOT/'analysis.json').read_text(encoding='utf-8-sig')).get('model_api_calls',0)}}
+    for name in ['run_report.json','recovery_report.json']:
+        report=ROOT/name
+        if report.exists():out['metadata'][name.replace('.json','')]=json.loads(report.read_text(encoding='utf-8-sig'))
+    out['metadata']['model_valid_products']=out['analysis'].get('model_valid_products',0)
+    out['metadata']['model_failed_products']=out['analysis'].get('model_failed_products',0)
+    out['metadata']['classification_export_ready']=bool(out['metadata']['model_valid_products']) if out['metadata']['hy_calls'] or out['metadata'].get('recovery_report') else True
     (ROOT/'atlas_payload.json').write_text(json.dumps(out,ensure_ascii=False,indent=2), encoding='utf-8');print(json.dumps(out['metadata'],ensure_ascii=False,indent=2))
 if __name__=='__main__':main()

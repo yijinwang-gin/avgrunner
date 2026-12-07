@@ -1,81 +1,37 @@
-# 在公司电脑接入内部HY
+# 本地运行与故障修复
 
-## 1. 准备
+## 已配置HY且保存了旧运行数据
 
-解压运行器，在目录内打开PowerShell（Windows）或终端（macOS）。需要Python 3.10及以上。安装依赖：
+不要删除旧目录、model_cache、jobs_*.jsonl、model_results.json或usage.jsonl。补丁只覆盖Python脚本，不覆盖配置、数据或缓存。正在运行的任务结束后再替换脚本。
 
-```text
-python -m pip install -r requirements.txt
+先执行离线恢复，不需要Key、不联网、不调用模型：
+
+```powershell
+python automate.py --recover-only --no-sync
 ```
 
-## 2. Key放在哪里
+程序保留旧结果备份，读取原请求清单与响应缓存，检查结束状态、完整JSON、逐款引用和机制词表。正常结束别名会兼容；显式length等截断响应不会伪装成成功。完整JSON但缺少结束状态的结果标记为待复核。
 
-```text
-python setup_runner.py
+查看输出里的finish_reasons、有效分类数和失败数。recovery_report.json是诊断报告，atlas_payload.json才是网站导入文件。恢复零款会以退出码2结束，网站也会拒绝作为分类更新导入。部分成功可检查后手动导入，网页会显示失败数并保留线上其他产品。
+
+暂时无法恢复时，提供recovery_report.json即可分析，无需发送Key或内部模型配置。不要直接重跑500款。
+
+## 需要新调用时
+
+确保公司网络可达、沿用已有model_profiles.json，Key仍保存于系统凭据管理器。先测试少量单产品批次：
+
+```powershell
+python automate.py --limit 3 --group-size 1 --retry-failed --max-total-tokens 2000000 --no-sync
 ```
 
-程序以不回显方式询问HY token，保存到当前用户的Windows凭据管理器、macOS钥匙串或受支持的Linux系统密钥管理器。不写进Python、JSON、网页、Git仓库和日志。不要把token发在聊天里。
+这是会产生真实用量的新调用。失败即停止后续批次。只有确认响应完整、分类可用后再扩大。默认跳过既有失败项；--retry-failed明确允许重试。已有有效标注不会仅因提示词版本变化被重跑。未决的旧请求会阻止新请求，需先核查内部服务端用量。
 
-站点同步服务凭证为可选项，没有就回车。没有该凭证时，模型运行结果仍会生成，可在站点上传。无人值守同步另外需要该私密站点支持的服务访问凭证；HY token本身不能用于登录Sites。
+每批显示成功/失败数、实际输入/输出tokens。run_report.json记录失败原因和用量；usage.jsonl是累计日志，token预留上限不会因重跑归零。分组不代表享有Batch价格折扣，内部单价未知时不估金额。
 
-也支持由本机安全配置提供环境变量HY_API_KEY和SITES_ACCESS_TOKEN。不要把它们写进上传或版本管理的文件。
+## 首次从GitHub使用
 
-## 3. 先跑20款
+Python 3.10+：python -m pip install -r requirements.txt。复制model_profiles.example.json为model_profiles.json，在本机填写内部接口及模型信息，勿提交此文件。运行python setup_runner.py，私密输入Key；可选站点凭证没有则回车。已有同一Windows账户的Key可复用。
 
-```text
-python automate.py --limit 20 --max-total-tokens 150000
-```
+## 网站与数据
 
-用用户提供的内部地址和已知模型hy4。尚未验证内部开放哪些低成本模型，不能直接改成公开TokenHub的模型名。内部不支持某个兼容字段时，需要按内部接口文档适配。计费单价留空，只记录usage和调用次数。
-
-生成结果为atlas_payload.json。若配置站点服务访问凭证，脚本会先拉取最新目录，处理后自动同步；未配置则在网站“数据与自动化”页导入。
-
-如果暂时没有token，可以先检查流程和生成请求清单：
-
-```text
-python automate.py --prepare-only --no-sync
-```
-
-这不会调用模型。
-
-## 4. 扩大处理
-
-```text
-python automate.py --limit 500 --max-total-tokens 2000000
-```
-
-token上限跨重复运行累计，不是每次重新归零。看到TOKEN_CAP_STOP属于达到预留上限。先查看usage.jsonl，再决定是否提高上限。看到UNRESOLVED_PRIOR_REQUEST_STOP需要先核查内部服务端的实际用量，避免重复调用。
-
-规则与标签聚类只是候选分析，模型标注仍需抽查原句和分类。结果中保留引擎、模型、来源和不确定标记。
-
-## 5. 以后需要定时再启用
-
-当前用户选择手动更新，未创建任何计划任务。
-
-以后在Windows任务计划程序新建任务：程序指向python.exe；参数为automate.py的绝对路径及所需参数；起始目录为本运行器目录。运行账户需与配置密钥时一致，执行时电脑要能访问公司内部HY。macOS可使用launchd。
-
-云端Sites的“检查最新作品”只处理公网Steam资料，不调用内部HY。公司电脑负责内部模型；两边可独立运行。新增作品进入待标注队列，聚类在本地重算后同步，不会假装自动更新了旧的统计快照。
-
-## 图片和中文标签
-
-封面与截图来自Steam商店API，中文标签按Steam标签ID匹配官方中文名称。在线目录按需缓存图片至站点存储，避免把所有截图一次性下载。本地结果保留图片URL和来源。
-
-## 文件
-
-- model_profiles.json：内部地址、模型名、认证字段及可选单价，没有token。
-- products.json：当前数据。
-- model_jobs.py / rules.py：分组调用、证据校验、token预算、缓存和规则。
-- analyze.py：统计与真实标签聚类。
-- enrich_media_tags.py：图片和中文标签。
-- usage.jsonl：真实模型调用后才生成的用量日志。
-- model_cache/、model_results.json：模型执行后的缓存与结果。
-
-不要上传系统凭据、环境变量文件或token。站点导入的应当只是atlas_payload.json。
-
-## 图片缓存
-
-初始500款已预先缓存封面及每款前三张截图（另有缩略图）；全部4301张截图的源索引仍保留。网站画廊优先展示前三张，完整截图可到Steam商店查看。配置站点服务访问凭证后，automate.py会同步数据并为新作品缓存图片；没有该凭证时可导入数据，图片批量同步需另行配置。
-
-## Windows编码修复（2026-12-07）
-
-此版本已为全部文本数据读写显式指定UTF-8，读取时兼容UTF-8 BOM。旧版本遇到gbk解码错误时，可先在PowerShell执行 `$env:PYTHONUTF8 = "1"` 再运行原命令。替换脚本即可，不需要重新配置HY凭证；保留已有数据、model_cache与usage.jsonl。
+网站导入会合并资料、保留其他线上产品并备份上次目录；分类成功、失败和版本冲突会分开报告。采集按钮只发现目录中未收录的产品，不执行HY分类。当前不做新入库追踪入口、不扩量、不创建定时任务。新增产品的图片采集能力保留。

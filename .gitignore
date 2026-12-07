@@ -59,3 +59,11 @@ __pycache__/
 
 # Private internal model connection settings
 /runner/model_profiles.json
+
+/runner/backups/
+/runner/job_history/
+/runner/run_report.json
+/runner/recovery_report.json
+/runner/catalog.json
+/runner/analysis.json
+/runner/tag_clusters.json

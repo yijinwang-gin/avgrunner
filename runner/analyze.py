@@ -56,7 +56,9 @@ def main():
             c=cal[d['appid']]['mechanism_classification'];p=primary_manual(c,d['appid'])
             agreement.append({'appid':d['appid'],'name':d['name'],'manual':p,'rule':r['primary'],'same':p==r['primary']})
             d['classification']={'primary':p,'status':'沿用人工初分','engine':'inherited_manual','mechanisms':r['mechanisms'],'manual_subtype':c['subtype'],'manual_evidence':c['evidence_quote'],'summary':c['interpretation'],'note':'三大类由前轮细分类映射；机制词条的规则候选仍单独标识。'}
+        d.pop('classification_attempt',None)
         m=models.get(str(d['appid']))
+        if m and m.get('validation')=='failed':d['classification_attempt']={'status':'failed','error':m.get('error','Unknown failure'),'response_info':m.get('response_info',{})}
         if m and m.get('source_hash')==d.get('source_hash') and m.get('validation')=='passed':
             o=m['output'];d['classification']={**o,'engine':'model','status':'待疑难复核' if m.get('needs_review') else '模型标注（未人工审查）','model':m['model']}
             d['themes']=[{'name':x,'basis':'model'} for x in o['themes']];d['settings']=[{'name':x,'basis':'model'} for x in o['settings']]
@@ -83,6 +85,8 @@ def main():
         eligible.sort(key=lambda d:-d['review_summary']['total_reviews'])
         benchmarks.append({'primary':p,'metric':'英语评价数；不是销量','appids':[d['appid'] for d in eligible[:5]]})
     summary={'n':len(D),'released_count':len(released),'upcoming_count':len(D)-len(released),'metadata_success':sum(bool(d.get('tags') and d.get('about_the_game')) for d in D),'supplemented_count':sum(bool(d.get('supplemental')) for d in D),'year_min':min(d['year'] for d in released if d['year']),'year_max':max(d['year'] for d in released if d['year']),'primary_counts':dict(counts),'status_counts':dict(statuses),'mechanism_candidate_counts':dict(mechanisms.most_common()),'mechanism_theme_cross':[{'mechanism':a,'theme':b,'count':n} for (a,b),n in cross.most_common(40)],'primary_theme_cross':[{'primary':a,'theme':b,'count':n} for (a,b),n in primarythemes.most_common()],'year_primary':[{'year':a,'primary':b,'count':n} for (a,b),n in sorted(yearcat.items())],'benchmarks':benchmarks,'model_api_calls':0,'rules_manual_agreement':{'n':len(agreement),'same':sum(a['same'] for a in agreement),'mismatches':[a for a in agreement if not a['same']],'note':'仅与上轮人工初分作一致性对照，不是独立准确率测评。'},'caveat':'确定性混合样本，不推算市场总体；规则候选不等于模型/人工核验。'}
+    summary['model_valid_products']=sum(d.get('classification',{}).get('engine')=='model' for d in D)
+    summary['model_failed_products']=sum(d.get('classification_attempt',{}).get('status')=='failed' for d in D)
     usage=ROOT/'usage.jsonl'
     if usage.exists():summary['model_api_calls']=sum(json.loads(s).get('status')=='received' for s in usage.read_text(encoding='utf-8-sig').splitlines())
     for name,data in [('catalog.json',D),('analysis.json',summary),('tag_clusters.json',tag)]: (ROOT/name).write_text(json.dumps(data,ensure_ascii=False,indent=2), encoding='utf-8')
