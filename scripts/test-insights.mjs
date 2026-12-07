@@ -1,0 +1,56 @@
+import fs from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+const source=await fs.readFile('lib/insights.ts','utf8');
+const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
+const api=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const m=(name='证据辩论',extra={})=>({name,role:'信息推进',quote:'Present evidence.',...extra});
+const game=(id,extra={})=>({appid:id,name:'Game '+id,type:'game',coming_soon:false,year:2025,is_free:false,short_description:'Present evidence. Allocate time.',about_the_game:'Present evidence. Allocate time.',themes:[{name:'悬疑'}],settings:[],review_summary:{scope:'english_language',total_reviews:100},positive_pct:90,classification:{engine:'model',primary:'替代玩法',mechanisms:[m()]},...extra});
+const tests=[];
+const test=(name,fn)=>{fn();tests.push(name);};
+test('scope excludes upcoming, demo and DLC',()=>{
+ assert.equal(api.coverageOf([game(1),game(2,{coming_soon:true}),game(3,{type:'demo'}),game(4,{type:'dlc'}),game(5,{is_demo:true})]).released,1);
+});
+test('regex and inherited category alone do not verify mechanisms',()=>{
+ const rule=game(1,{classification:{engine:'rules',mechanisms:[m()]}});
+ const manual=game(2,{classification:{engine:'inherited_manual',manual_evidence:'Different sentence.',mechanisms:[m()]}});
+ assert.equal(api.buildMechanisms([rule,manual]).length,0);
+ assert.equal(api.buildMechanisms([rule,manual],true)[0].candidates,2);
+ manual.classification.manual_evidence='Present evidence.';
+ assert.equal(api.buildMechanisms([manual])[0].supported,1);
+});
+test('model mechanism without a supplied quote is not treated as supported',()=>{
+ const invented=game(1,{classification:{engine:'model',mechanisms:[m('证据辩论',{quote:'Imaginary feature.'})]}});
+ assert.equal(api.hasSupportedMechanism(invented),false);
+});
+test('duplicate mechanisms and themes count a product once',()=>{
+ const p=game(1,{themes:[{name:'悬疑'}],settings:[{name:'悬疑'}],classification:{engine:'model',mechanisms:[m('证据辩论',{quote:'missing'}),m(),m()]}});
+ const rows=api.buildMechanisms([p]);assert.equal(rows[0].products.length,1);assert.equal(rows[0].themes[0].count,1);assert.equal(rows[0].years[0].count,1);
+ p.classification.mechanisms.push(m('信息检索'));
+ assert.equal(api.familyCounts(api.buildMechanisms([p])).find(f=>f.name==='信息与推理').count,1);
+});
+test('market selection does not mix languages, free games or unconfirmed rules',()=>{
+ const items=[game(1,{review_summary:{scope:'english_language',total_reviews:200}}),game(2,{review_summary:{scope:'english_language',total_reviews:100}}),game(3,{review_summary:{scope:'store_page_all_reviews',total_reviews:50000}}),game(4,{is_free:true,review_summary:{scope:'english_language',total_reviews:999999}}),game(5,{review_summary:{scope:'english_language',total_reviews:888888},classification:{engine:'rules',mechanisms:[m()]}})];
+ const row=api.buildMechanisms(items,true)[0],auto=api.selectCases(row,'auto',2026);
+ assert.equal(auto.scope,'english_language');assert.equal(auto.cases.find(c=>c.kind==='市场关注').product.appid,1);
+ assert.equal(api.selectCases(row,'store_page_all_reviews',2026).cases.find(c=>c.kind==='市场关注').product.appid,3);
+});
+test('mechanism example uses role and prominence, not popularity',()=>{
+ const popular=game(1,{review_summary:{scope:'english_language',total_reviews:100000}});
+ const core=game(9,{review_summary:{scope:'english_language',total_reviews:60},classification:{engine:'model',mechanisms:[m('证据辩论',{prominence:'核心'})]}});
+ const picks=api.selectCases(api.buildMechanisms([popular,core])[0],'english_language',2026);
+ assert.equal(picks.cases.find(c=>c.kind==='机制示例').product.appid,9);
+});
+test('recent combinations require a recent date and two supported mechanisms',()=>{
+ const old=game(1,{year:2015,classification:{engine:'model',mechanisms:[m(),m('资源／时间分配',{quote:'Allocate time.'})]}});
+ const recent=game(2,{year:2025,classification:{engine:'model',mechanisms:[m(),m('资源／时间分配',{quote:'Allocate time.'})]}});
+ const single=game(3,{year:2026});
+ const picks=api.selectCases(api.buildMechanisms([old,recent,single]).find(r=>r.name==='证据辩论'),'auto',2026);
+ assert.equal(picks.cases.find(c=>c.kind==='近期组合').product.appid,2);
+ assert.equal(api.selectCases(api.buildMechanisms([old])[0],'auto',2026).missing.includes('近期组合'),true);
+});
+test('data import immediately changes derived counts without a model call',()=>{
+ const p=game(1,{classification:{engine:'rules',mechanisms:[m()]}});assert.equal(api.coverageOf([p]).supported,0);
+ p.classification.engine='model';assert.equal(api.coverageOf([p]).supported,1);assert.equal(api.buildMechanisms([p])[0].products.length,1);
+});
+console.log('PASS '+tests.length+' insight checks: '+tests.join('; '));
