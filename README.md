@@ -55,3 +55,7 @@ python -m unittest discover -s runner -p 'test_*.py'
 ## 本次修复后的第一步
 
 已有旧缓存时，先在原运行目录执行 `python automate.py --recover-only --no-sync`。这不联网、不调用HY，输出recovery_report.json；不要先重跑500款。详见runner/START-HERE.md。
+
+## 中文标题显示
+
+目录、详情与案例优先使用lib/titles-zh.json中的有来源中文标题，或数据内提供的name_zh；原名保留用于显示与搜索。来源区分Steam中文标题、官方公告、发行方用名和常用中文译名。当前索引27款，尚未覆盖全库；没有核实的名称保留原名，不使用模型硬译。标题显示不修改原始产品名称和分类source_hash，不触发HY重跑。
