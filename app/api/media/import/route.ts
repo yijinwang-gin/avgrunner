@@ -1,6 +1,8 @@
+import {canWrite} from '../../../../lib/write-access';
 import {readCatalog,bucket,json} from '../../../../lib/catalog';
 export const dynamic='force-dynamic';
 export async function POST(request:Request){
+ if(!canWrite(request))return json({error:'仅站点所有者可修改资料，请先登录后再试。'},403);
  try{
   const b=bucket();if(!b)return json({error:'storage unavailable'},503);
   const raw=await request.text();if(raw.length>18_000_000)return json({error:'batch too large'},413);const input=JSON.parse(raw);if(!Array.isArray(input.assets)||input.assets.length>16)return json({error:'invalid assets'},400);

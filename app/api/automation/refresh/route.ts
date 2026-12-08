@@ -1,8 +1,10 @@
+import {canWrite} from '../../../../lib/write-access';
 import {readCatalog,writeCatalog,json} from '../../../../lib/catalog';
 export const dynamic='force-dynamic';
 const plain=(s:string)=>s.replace(/<br\s*\/?>|<\/p>/gi,'\n').replace(/<[^>]*>/g,'').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&#39;/g,"'").trim();
 const fetchJSON=async(url:string)=>{const r=await fetch(url,{signal:AbortSignal.timeout(18000)});if(!r.ok)throw new Error('Steam返回'+r.status);return r.json() as Promise<any>;};
 export async function POST(request:Request){
+ if(!canWrite(request))return json({error:'仅站点所有者可修改资料，请先登录后再试。'},403);
  try{
   const input:any=await request.json().catch(()=>({}));const limit=Math.max(1,Math.min(10,Number(input.limit)||5));
   const d=await readCatalog();const existing=new Set(d.products.map(p=>p.appid));

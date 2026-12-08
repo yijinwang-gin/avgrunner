@@ -1,8 +1,10 @@
+import {canWrite} from '../../../lib/write-access';
 import {readCatalog,writeCatalog,bucket,json} from '../../../lib/catalog';
 import {mergeImport} from '../../../lib/import-catalog';
 export const dynamic='force-dynamic';
 export async function GET(){return json(await readCatalog(true));}
 export async function POST(request:Request){
+ if(!canWrite(request))return json({error:'仅站点所有者可修改资料，请先登录后再试。'},403);
  if(Number(request.headers.get('content-length')||0)>24_000_000)return json({error:'文件超过24MB'},413);
  try{
   const text=await request.text();if(text.length>24_000_000)return json({error:'文件超过24MB'},413);
