@@ -67,3 +67,7 @@ __pycache__/
 /runner/catalog.json
 /runner/analysis.json
 /runner/tag_clusters.json
+
+# Interrupted atomic writes must remain local.
+/runner/jobs_*.jsonl.tmp
+/runner/*.json.tmp

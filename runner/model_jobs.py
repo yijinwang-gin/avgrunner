@@ -66,10 +66,14 @@ def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=
         key=hashlib.sha256((cache_key(records,profile)+SYSTEM+(uuid.uuid4().hex if smoke_test or retrying_failed else '')).encode()).hexdigest()
         jobs.append({'custom_id':key,'method':'POST','url':'/v1/chat/completions','body':body,'appids':[d['appid'] for d in records],'estimate':estimate(body,profile),'prompt_version':PROMPT_VERSION,'sources':{str(d['appid']):d.get('source_hash') for d in records},'input_sources':{str(d['appid']):input_sources(d) for d in records}})
     manifest=ROOT/f'jobs_{tier}.jsonl'
+    # Finish a durable temporary file before archiving/replacing the old manifest.
+    temporary=manifest.with_suffix('.jsonl.tmp')
+    with temporary.open('w',encoding='utf-8') as f:
+        for j in jobs:f.write(json.dumps(j,ensure_ascii=False)+'\n')
+        f.flush();os.fsync(f.fileno())
     if manifest.exists():
         archive=ROOT/'job_history';archive.mkdir(exist_ok=True);manifest.replace(archive/(str(time.time_ns())+'_'+manifest.name))
-    with manifest.open('w', encoding='utf-8') as f:
-        for j in jobs:f.write(json.dumps(j,ensure_ascii=False)+'\n')
+    temporary.replace(manifest)
     priced=profile.get('input_per_million') is not None and profile.get('output_per_million') is not None
     report={'tier':tier,'model':profile['model'] or '内部模型名待配置','products':len(D),'requests':len(jobs),'group_size':batch_size,'input_tokens_heuristic':sum(j['estimate']['input_tokens_heuristic'] for j in jobs),'input_tokens_reserved':sum(j['estimate']['input_tokens_reserved'] for j in jobs),'output_tokens_reserved':sum(j['estimate']['output_tokens_reserved'] for j in jobs),'illustrative_cost_cny':round(sum(j['estimate']['illustrative_cost_cny'] for j in jobs),4) if priced else None,'reserved_cost_cny':round(sum(j['estimate']['reserved_cost_cny'] for j in jobs),4) if priced else None,'pricing_date':config['pricing_checked_on'],'pricing_source':config['pricing_source'],'api_calls':0,'smoke_test':smoke_test,'request_output_limit':profile.get('max_output_tokens',8192),'timeout_seconds':int(profile.get('timeout_seconds',180)),'note':'输入为启发式预留；真实用量以usage为准。request_output_limit=null表示不发送输出上限，输出预留只供预算检查，不传给API，也不会中途截断回答；服务端仍有自身上限。内部计费未知时不估金额。分组调用并非平台Batch折扣。'}
     dump(ROOT/f'model_plan_{tier}.json',report);print(json.dumps(report,ensure_ascii=False,indent=2));return jobs,D,profile

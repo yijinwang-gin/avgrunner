@@ -28,3 +28,5 @@ python runner/automate.py --limit 500 --include-calibration --refresh-classifica
 新安装需要Python依赖：python -m pip install -r runner/requirements.txt。从runner/model_profiles.example.json复制为runner/model_profiles.json，在本机填写内部接口与模型；配置被Git忽略。python runner/setup_runner.py私密保存Key到系统凭据管理器，Key不能上传网站或Git。
 
 网页以所有者账号登录后，在数据与自动化页导入runner/atlas_payload.json才会更新线上。导入按AppID合并并保留图片；本地生成JSON不会直接改线上。网页显示模型分类和参考资料，不再用逐字引用匹配决定模型标签是否进入统计。自动联网搜索未接入；本轮用户选择按已有资料试跑。
+
+恢复清单如有损坏行，程序会跳过并继续其他完整记录，原文件不修改；recovery_report.json的manifest_errors提供文件名、行号及原因，invalid_manifest_lines提供条数。损坏记录对应的结果未必能恢复，不将跳过等同于恢复成功。新请求清单采用临时文件完整写入后替换，降低中断导致半行文件的风险。
