@@ -1,6 +1,6 @@
 """Upload cached public game images to the private site's persistent media store."""
 import argparse,base64,concurrent.futures,json,os,pathlib,sys,time,urllib.error,urllib.request
-SITE='https://avg-product-atlas-gin.glowinghinny10.chatgpt.site'
+SITE='https://avg-product-atlas.glowinghinny10.chatgpt.site'
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kwargs):return None
 def upload_cache(cache,token,watch=False):

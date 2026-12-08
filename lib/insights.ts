@@ -82,3 +82,42 @@ export function selectCases(row:MechanismRow,scope:ReviewScope='auto',referenceY
  add('近期组合',recent[0],`${referenceYear-2}—${referenceYear}年发售，至少两种有依据机制；按年份、机制种数选取。表示玩法组合，不认定创新。`);
  return {cases,scope:resolvedScope,comparableCount:market.length,missing:['市场关注','机制示例','近期组合'].filter(kind=>!cases.some(c=>c.kind===kind))};
 }
+
+// Display groups aggregate flat tags; they are not extra HY classifications.
+export const PLAY_DIRECTIONS=[
+ {name:'阅读与选择',tags:['手机互动','妄想选择','语句组合','自由对话','信息提交'],description:'阅读推进、剧情选项及其交互变式'},
+ {name:'探索与解谜',tags:['空间探索','调查搜证','信息检索','逻辑推理','解谜'],description:'寻找信息、搜证、推理与解谜'},
+ {name:'模拟与经营',tags:['职业操作','经营管理','物品制作'],description:'职业操作、制作与经营事务'},
+ {name:'养成与策略',tags:['养成','资源管理','卡牌','骰子检定','社会博弈'],description:'培养、资源配置、卡牌与策略决策'},
+ {name:'战斗与操作',tags:['战斗','动作反应','节奏操作'],description:'战斗、QTE、节奏与即时操作'},
+];
+export function buildDirections(products:any[],includeCandidates=false) {
+ const rows=buildMechanisms(products,includeCandidates);
+ return PLAY_DIRECTIONS.map(group=>{
+  const tags=rows.filter(r=>group.tags.includes(r.name));
+  const members=new Map<number,any>();
+  for(const row of tags)for(const p of row.products)members.set(p.appid,p);
+  // Pure reading has no supplementary mechanism. Preserve confirmed basic products.
+  if(group.name==='阅读与选择')for(const p of products.filter(isReleasedGame))if(primaryClass(p)==='基础类')members.set(p.appid,p);
+  return {...group,rows:tags,products:[...members.values()]};
+ });
+}
+export function positiveReviews(p:any):{count:number;estimated:boolean;scope:string}|null {
+ const r=p.review_summary||{};
+ if(Number.isInteger(r.total_positive)&&r.total_positive>=0&&r.total_positive<=r.total_reviews)return {count:r.total_positive,estimated:false,scope:r.scope};
+ // Existing positive_pct came from the all-language store page, not English reviews.
+ if(r.scope==='store_page_all_reviews'&&Number.isInteger(r.total_reviews)&&r.total_reviews>=0&&typeof p.positive_pct==='number'&&p.positive_pct>=0&&p.positive_pct<=100)return {count:Math.round(r.total_reviews*p.positive_pct/100),estimated:true,scope:r.scope};
+ return null;
+}
+export function comparePositive(a:any,b:any,scope='store_page_all_reviews') {
+ const x=positiveReviews(a),y=positiveReviews(b),xc=x?.scope===scope?x.count:null,yc=y?.scope===scope?y.count:null;
+ if(xc===null&&yc===null)return a.appid-b.appid;
+ if(xc===null)return 1;if(yc===null)return -1;
+ return yc-xc||a.appid-b.appid;
+}
+export const PRIMARY_DEFINITIONS:Record<string,string>={
+ '基础类':'以阅读、点击推进和常规剧情选项为核心；也包括无分支的线性阅读。',
+ '替代类':'其他核心交互取代常规剧情选项，例如通过检索或职业操作推进。',
+ '复合类':'常规剧情选项与另一种核心玩法并存；偶发小游戏不直接算复合。',
+ '待确认':'资料不足以确认选项有无或玩法地位，保留待确认。',
+};

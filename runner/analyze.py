@@ -60,7 +60,7 @@ def main():
         m=models.get(str(d['appid']))
         if m and m.get('validation')=='failed':d['classification_attempt']={'status':'failed','error':m.get('error','Unknown failure'),'response_info':m.get('response_info',{})}
         if m and m.get('source_hash')==d.get('source_hash') and m.get('validation')=='passed':
-            o=m['output'];d['classification']={**o,'engine':'model','status':'待疑难复核' if m.get('needs_review') else '模型标注（未人工审查）','model':m['model']}
+            o=m['output'];d['classification']={**o,'uncertain':bool(o.get('uncertain') or m.get('needs_review')),'engine':'model','status':'待疑难复核' if m.get('needs_review') else '模型标注（未人工审查）','model':m['model']}
             d['themes']=[{'name':x,'basis':'model'} for x in o['themes']];d['settings']=[{'name':x,'basis':'model'} for x in o['settings']]
         elif d.get('supplemental'):
             s=d['supplemental'];d['classification']={'primary':s['primary'],'status':'补充来源初分','engine':'supplemental_manual','mechanisms':[{**x,'source_url':s['source_url']} for x in s['mechanisms']],'summary':s['summary']}
@@ -88,7 +88,9 @@ def main():
     summary['model_valid_products']=sum(d.get('classification',{}).get('engine')=='model' for d in D)
     summary['model_failed_products']=sum(d.get('classification_attempt',{}).get('status')=='failed' for d in D)
     usage=ROOT/'usage.jsonl'
-    if usage.exists():summary['model_api_calls']=sum(json.loads(s).get('status')=='received' for s in usage.read_text(encoding='utf-8-sig').splitlines())
+    if usage.exists():
+        entries=[json.loads(s) for s in usage.read_text(encoding='utf-8-sig').splitlines() if s.strip()]
+        summary['model_api_calls']=sum(e.get('status')=='reserved' for e in entries) or sum(e.get('status')=='received' for e in entries)
     for name,data in [('catalog.json',D),('analysis.json',summary),('tag_clusters.json',tag)]: (ROOT/name).write_text(json.dumps(data,ensure_ascii=False,indent=2), encoding='utf-8')
     print(json.dumps({k:v for k,v in summary.items() if k not in ['mechanism_theme_cross','primary_theme_cross','year_primary','benchmarks','rules_manual_agreement']},ensure_ascii=False,indent=2))
 

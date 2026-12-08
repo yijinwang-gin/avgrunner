@@ -11,7 +11,10 @@
     "currency": null,
     "input_per_million": null,
     "output_per_million": null,
-    "body_options": {}
+    "body_options": {},
+    "max_output_tokens": 8192,
+    "use_response_format": false,
+    "timeout_seconds": 180
   },
   "review": {
     "provider": "private_api",
@@ -23,7 +26,10 @@
     "currency": null,
     "input_per_million": null,
     "output_per_million": null,
-    "body_options": {}
+    "body_options": {},
+    "max_output_tokens": 8192,
+    "use_response_format": false,
+    "timeout_seconds": 180
   },
   "note": "Copy to model_profiles.json and configure privately. Do not commit company endpoint, model identifiers or credentials."
 }

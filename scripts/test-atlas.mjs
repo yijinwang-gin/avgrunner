@@ -42,3 +42,14 @@ res=await media.namespace.GET(ownerRequest('https://site/api/media?id=1'));asser
 const evil=structuredClone(seed);evil.products[0].images.cover='https://example.invalid/private';await catalog.namespace.POST(ownerRequest('https://site/api/catalog',{method:'POST',body:JSON.stringify(evil)}));res=await media.namespace.GET(ownerRequest('https://site/api/media?id=1'));assert.equal(res.status,400);assert.equal(originCalls,1,'Unapproved media host must not be fetched');
 const refresh=await load('app/api/automation/refresh/route.ts');await refresh.evaluate();context.fetch=async()=>Response.json({results_html:'<a data-ds-appid="22">New game</a>'});const before=puts;res=await refresh.namespace.POST(ownerRequest('https://site/api/automation/refresh',{method:'POST',body:JSON.stringify({dry_run:true,limit:1})}));assert.equal(res.status,200);const dry=await res.json();assert.equal(dry.writes,0);assert.equal(dry.model_calls,0);assert.equal(puts,before,'Source dry-run must not write');
 console.log('PASS: owner-only writes, zero-valid rejection, merge preservation, no classification downgrade, source conflict, catalog write/readback, stale revision rejection, duplicate rejection, media cache, media host restriction, and source dry-run.');
+
+if(process.env.ATLAS_TEST_EXPORT){
+ const exported=JSON.parse(await fs.readFile(process.env.ATLAS_TEST_EXPORT,'utf8'));
+ // Replace the fixture store with the same unclassified source records; no new app IDs.
+ const before={...exported,metadata:{},products:exported.products.map(p=>({...p,classification:{engine:'rules',primary:'待判断',mechanisms:[]}}))};
+ files.clear();await BUCKET.put('atlas/catalog-v1.json',JSON.stringify(before),{customMetadata:{}});
+ res=await catalog.namespace.POST(ownerRequest('https://site/api/catalog',{method:'POST',body:JSON.stringify(exported)}));assert.equal(res.status,200);
+ const receipt=await res.json();assert.equal(receipt.added,0);assert.equal(receipt.classification_updated,1);
+ live=await (await catalog.namespace.GET()).json();assert.equal(live.products[0].classification.primary,'复合玩法');assert.equal(live.products[0].images.screenshots.length,1);
+ console.log('PASS: Python real-local-HTTP export -> owner import -> same-ID update -> catalogue readback; no new products.');
+}

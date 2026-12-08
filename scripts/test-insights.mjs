@@ -62,4 +62,20 @@ test('three-class chart excludes rule guesses and uncertain assignments',()=>{
  const valid=game(1),rule=game(2,{classification:{engine:'rules',primary:'复合玩法',mechanisms:[m()]}}),uncertain=game(3,{classification:{engine:'model',primary:'复合玩法',uncertain:true,mechanisms:[m()]}});
  const result=api.primaryCounts([valid,rule,uncertain]);assert.equal(result['替代类'],1);assert.equal(result['复合类'],0);assert.equal(result['待确认'],2);
 });
+test('five display directions deduplicate products and retain pure reading',()=>{
+ const basic=game(1,{classification:{engine:'model',primary:'基础玩法',mechanisms:[]}});
+ const puzzle=game(2,{classification:{engine:'model',primary:'复合玩法',mechanisms:[m('解谜'),m('空间探索'),m('手机触发')]}});
+ const groups=api.buildDirections([basic,puzzle]);assert.equal(groups.length,5);
+ assert.equal(groups.find(g=>g.name==='阅读与选择').products.length,2);
+ assert.equal(groups.find(g=>g.name==='探索与解谜').products.length,1);
+ assert.equal(groups.find(g=>g.name==='养成与策略').products.length,0);
+});
+test('positive ranking uses positive counts with compatible scope and missing last',()=>{
+ const exact=game(1,{review_summary:{scope:'store_page_all_reviews',total_reviews:200,total_positive:80}});
+ const estimated=game(2,{review_summary:{scope:'store_page_all_reviews',total_reviews:100},positive_pct:90});
+ const english=game(3,{review_summary:{scope:'english_language',total_reviews:99999}});
+ assert.equal(api.positiveReviews(english),null);assert.equal(api.positiveReviews(estimated).estimated,true);
+ assert.deepEqual([english,exact,estimated].sort((a,b)=>api.comparePositive(a,b)).map(p=>p.appid),[2,1,3]);
+ assert.equal(api.positiveReviews(exact).estimated,false);
+});
 console.log('PASS '+tests.length+' insight checks: '+tests.join('; '));

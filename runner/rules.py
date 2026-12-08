@@ -53,8 +53,8 @@ def extract(d):
     if re.search(r'time loop|repeatedly play through.{0,10}loops|stuck in.{0,30}loop',text,re.I):settings.append({'name':'时间循环','basis':'description'})
     return {'engine':'rules','version':VERSION,'status':'规则候选，未语义复核','primary':primary,'primary_hint':primary_hint,'mechanisms':signals,'themes':[{'name':label,'basis':'tag:'+tag} for tag,label in THEMES.items() if tag in tags],'settings':settings,'needs_model':True,'reason':'证据匹配只负责召回；大类与耦合关系需模型/人工判读'}
 
-PROMPT_VERSION='taxonomy-2026-12-07-v3'
-SYSTEM='只依据输入资料打标，不凭作品名或记忆补充。标签辅助题材/设定判断；玩法须有正文依据。先提取具体操作、作用及连续原句，再归纳。基础：核心是阅读推进和常规剧情选项；替代：其他核心交互取代常规剧情选项；复合：常规剧情选项与其他核心玩法并存。仅出现解谜/小游戏等词不足以判复合，未提及不代表不存在；选项有无或玩法地位不明填待判断并标uncertain，阅读文字本身不算复合依据。structure_features仅记录已确认特征。词表外机制用其他机制并写明操作。只输出JSON，不输出推理或Markdown。格式：{"products":[{"appid":整数,"primary":"基础玩法|替代玩法|复合玩法|待判断|范围外候选","structure_features":["基础玩法|替代玩法|复合玩法"],"mechanisms":[{"name":"给定词表名称","role":"改变分支|信息推进|行动限制|补充系统|待判断","prominence":"核心|辅助|未知","operation":"简短具体操作","quote":"连续原句"}],"themes":["题材"],"settings":["设定"],"uncertain":布尔,"summary":"不超过60汉字"}]}。覆盖全部AppID，每款最多6条机制，题材/设定各最多8项；作用、地位不明用待判断/未知。'
+PROMPT_VERSION='taxonomy-2026-12-08-v4'
+SYSTEM='只依据输入资料打标，不凭作品名或记忆补充。标签辅助题材/设定判断；玩法须有正文依据。先提取具体操作及连续原句。手机/妄想选择不等于社会博弈，悬疑题材不等于推理玩法。基础：核心是阅读推进和常规剧情选项；替代：其他核心交互取代常规剧情选项；复合：常规剧情选项与其他核心玩法并存。仅出现解谜/小游戏等词不足以判复合，未提及不代表不存在；选项有无或玩法地位不明填待判断并标uncertain，阅读文字本身不算复合依据。choice_status标常规选项/明确无常规选项/不明；大类非待判断时structure_quote给出支持该结构的连续原句，否则待判断。词表外机制用其他机制并写明操作。只输出JSON，不输出推理或Markdown。格式：{"products":[{"appid":整数,"primary":"基础玩法|替代玩法|复合玩法|待判断|范围外候选","choice_status":"常规选项|明确无常规选项|不明","structure_quote":"连续原句或空串","mechanisms":[{"name":"给定词表名称","role":"改变分支|信息推进|行动限制|补充系统|待判断","prominence":"核心|辅助|未知","operation":"简短具体操作","quote":"连续原句"}],"themes":["题材"],"settings":["设定"],"uncertain":布尔,"summary":"不超过60汉字"}]}。覆盖全部AppID，每款最多6条机制，题材/设定各最多8项；作用、地位不明用待判断/未知。'
 
 def compact(d,max_chars=6500):
     text=text_of(d)
@@ -82,15 +82,25 @@ def validate(output,records):
     if not isinstance(output,dict) or not isinstance(output.get('products'),list):raise ValueError('Missing products array')
     expected={d['appid']:d.get('_validation_text',request_record(d)['text']) for d in records};seen=set()
     for p in output['products']:
+        if not isinstance(p,dict):raise ValueError('Invalid product object')
         aid=p.get('appid')
+        if isinstance(aid,bool) or not isinstance(aid,int):raise ValueError('Invalid appid type')
         if aid not in expected or aid in seen:raise ValueError('Unknown/duplicate appid')
         seen.add(aid)
         if p.get('primary') not in ['基础玩法','替代玩法','复合玩法','待判断','范围外候选']:raise ValueError('Invalid primary class')
+        if records[[d['appid'] for d in records].index(aid)].get('_require_structure') or 'choice_status' in p or 'structure_quote' in p:
+            status=p.get('choice_status');quote=p.get('structure_quote')
+            if status not in ['常规选项','明确无常规选项','不明'] or not isinstance(quote,str):raise ValueError('Missing/invalid structure evidence')
+            if p['primary'] in ['基础玩法','替代玩法','复合玩法']:
+                if not quote or quote not in expected[aid]:raise ValueError('Structure quote is not a supplied substring')
+                if status=='不明':raise ValueError('Known class requires confirmed choice status')
+                if p['primary']=='替代玩法' and status!='明确无常规选项':raise ValueError('Replacement requires explicit absence of conventional choices')
+                if p['primary']=='复合玩法' and status!='常规选项':raise ValueError('Compound requires evidence of conventional choices')
         if not isinstance(p.get('mechanisms'),list) or len(p['mechanisms'])>6:raise ValueError('Invalid mechanisms')
         for m in p['mechanisms']:
             if not isinstance(m,dict) or not isinstance(m.get('name'),str):raise ValueError('Invalid mechanism object')
             q=m.get('quote','')
-            if not q or q not in expected[aid]:raise ValueError('Evidence quote is not a supplied substring')
+            if not isinstance(q,str) or not q or q not in expected[aid]:raise ValueError('Evidence quote is not a supplied substring')
             if m.get('role') not in ['改变分支','信息推进','行动限制','补充系统','待判断']:raise ValueError('Invalid role')
         if p['primary'] in ['替代玩法','复合玩法'] and not p['mechanisms']:raise ValueError('Non-base category needs evidence')
         if 'structure_features' in p and (not isinstance(p['structure_features'],list) or any(x not in ['基础玩法','替代玩法','复合玩法'] for x in p['structure_features'])):raise ValueError('Invalid structure features')

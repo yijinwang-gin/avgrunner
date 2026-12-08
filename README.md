@@ -21,7 +21,7 @@ python -m pip install -r requirements.txt
 if (!(Test-Path model_profiles.json)) { Copy-Item model_profiles.example.json model_profiles.json }
 # 在本机model_profiles.json填写你已有的内部接口和模型配置；不要提交此文件。
 python setup_runner.py
-python automate.py --limit 500 --max-total-tokens 2000000
+python automate.py --smoke-test --max-total-tokens 100000 --no-sync
 ```
 
 setup_runner.py把HY令牌保存到系统凭据管理器；不要提交令牌或环境文件。已有同一Windows账户凭据可直接复用。公司网络需要能够访问内部HY。
@@ -54,10 +54,12 @@ python -m unittest discover -s runner -p 'test_*.py'
 
 ## 本次修复后的第一步
 
-已有旧缓存时，先在原运行目录执行 `python automate.py --recover-only --no-sync`。这不联网、不调用HY，输出recovery_report.json；不要先重跑500款。详见runner/START-HERE.md。
+旧缓存可选在原运行目录执行 `python automate.py --recover-only --no-sync`。这不联网、不调用HY，输出recovery_report.json；不要先重跑500款。详见runner/START-HERE.md。
 
 ## 中文标题显示
 
 目录、详情与案例优先使用lib/titles-zh.json中的有来源中文标题，或数据内提供的name_zh；原名保留用于显示与搜索。来源区分Steam中文标题、官方公告、发行方用名和常用中文译名。当前索引27款，尚未覆盖全库；没有核实的名称保留原名，不使用模型硬译。标题显示不修改原始产品名称和分类source_hash，不触发HY重跑。
 
 公开站点的导入、资料采集和图片上传仅允许所有者登录后执行。所有者身份通过托管环境变量配置，不写入源码；旧的dispatch服务访问凭证本身不再授予公开站点的写权限。
+
+本轮修复与最新单款试跑步骤见 [HY-SMOKE-TEST.md](docs/HY-SMOKE-TEST.md)。默认只在本地导出JSON，网站所有者登录后导入才会更新线上。

@@ -4,7 +4,7 @@
 
 不要删除旧目录、model_cache、jobs_*.jsonl、model_results.json或usage.jsonl。补丁只覆盖Python脚本，不覆盖配置、数据或缓存。正在运行的任务结束后再替换脚本。
 
-先执行离线恢复，不需要Key、不联网、不调用模型：
+旧版已确认失败时，先按下方单款试跑，无需反复恢复旧报告。若希望检查旧缓存，可离线恢复，不需要Key、不联网、不调用模型：
 
 ```powershell
 python automate.py --recover-only --no-sync
@@ -21,16 +21,16 @@ python automate.py --recover-only --no-sync
 确保公司网络可达、沿用已有model_profiles.json，Key仍保存于系统凭据管理器。先测试少量单产品批次：
 
 ```powershell
-python automate.py --limit 3 --group-size 1 --retry-failed --max-total-tokens 2000000 --no-sync
+python automate.py --smoke-test --max-total-tokens 100000 --no-sync
 ```
 
-这是会产生真实用量的新调用。失败即停止后续批次。只有确认响应完整、分类可用后再扩大。默认跳过既有失败项；--retry-failed明确允许重试。已有有效标注不会仅因提示词版本变化被重跑。未决的旧请求会阻止新请求，需先核查内部服务端用量。
+这是会产生真实用量的新调用。失败即停止后续批次。只有确认响应完整、分类可用后再扩大。默认跳过既有失败项；--retry-failed明确允许重试。已有有效标注不会仅因提示词版本变化被重跑。普通批量遇未决旧请求会停止；单款试跑仅允许一次独立诊断，保留旧预留账本。详见仓库docs/HY-SMOKE-TEST.md。
 
-每批显示成功/失败数、实际输入/输出tokens。run_report.json记录失败原因和用量；usage.jsonl是累计日志，token预留上限不会因重跑归零。分组不代表享有Batch价格折扣，内部单价未知时不估金额。
+每批显示成功/失败数、实际输入/输出tokens。run_report.json记录失败原因和用量；usage.jsonl是累计日志，普通批量的token预留上限不会因重跑归零；单款模式上限只约束本次诊断，历史账本仍保留。分组不代表享有Batch价格折扣，内部单价未知时不估金额。
 
 ## 首次从GitHub使用
 
-Python 3.10+：python -m pip install -r requirements.txt。复制model_profiles.example.json为model_profiles.json，在本机填写内部接口及模型信息，勿提交此文件。运行python setup_runner.py，私密输入Key；可选站点凭证没有则回车。已有同一Windows账户的Key可复用。
+Python 3.10+：python -m pip install -r requirements.txt。复制model_profiles.example.json为model_profiles.json，在本机填写内部接口及模型信息，勿提交此文件。运行python setup_runner.py，私密输入Key。已有同一Windows账户的Key可复用。
 
 ## 网站与数据
 

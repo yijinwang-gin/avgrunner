@@ -1,0 +1,29 @@
+# 本地更新与单款试跑
+
+先在仓库根目录 `git pull`。不覆盖本机未提交的数据；如Git提示冲突先保留本地文件，勿执行reset。已配置的 `runner/model_profiles.json` 和系统凭据继续使用，不能上传Key。
+
+在仓库根目录运行：
+
+```powershell
+python runner/automate.py --smoke-test --max-total-tokens 100000 --no-sync
+```
+
+如已进入runner目录，去掉命令中的 `runner/`。单款模式明确允许从失败产品中选一款重试，最多一次新API请求，不是重跑500款。不删除历史结果、缓存或用量账本。若有旧请求计费状态未知，只允许这一次独立诊断，旧预留仍保留。100000是本次诊断的保守预留上限，不是预计实际消耗；正常模式的上限仍累计使用账本。
+
+请求默认不强制 `response_format`，与最初提供的聊天接口调用形式一致。默认输出上限8192（包括供应商可能计入的思考tokens）、超时180秒；本机配置的 `max_output_tokens` 会优先使用。`body_options` 不可覆盖model/messages/stream/token上限；旧配置如在此放过max_tokens，移至同级的max_output_tokens。不加未经验证的关闭思考参数。供应商不支持某字段时首批停止，不会自动付费重试。
+
+终端显示本批有效/失败、大类确定/待复核、累计输入/输出tokens和耗时；`run_report.json`记录本次调用数、停止原因、finish_reason、内容/思考长度。有效JSON不等于大类已确定；资料不足保留待判断是正常结果。HTTP错误显示状态码，Key不进入报告。截断、证据错误、缺少usage均停止后续批次。
+
+确认首款返回正常，再运行：
+
+```powershell
+python runner/automate.py --limit 20 --group-size 3 --retry-failed --max-total-tokens 2000000 --no-sync
+```
+
+批量是分组API请求、顺序执行，首批失败停止；不是供应商Batch折扣接口。旧有效结果跳过，失败需显式retry。历史失败不再让本批成功被误报为失败，但全库剩余失败仍会显示。不要先重跑500。
+
+输出为 `runner/atlas_payload.json`。在网站以所有者账号登录，在“数据与自动化”导入该文件：服务端按AppID合并，更新已有产品，不因分类新增产品；保留其他线上作品与已缓存图片。导入成功后当前页重新读取，目录/筛选/洞察即时重算，其他设备刷新可见。只有本地生成JSON不会改线上。
+
+默认不自动拉取或推送网站，`--no-sync`保留兼容。公网读取与所有者写入权限不同，旧Sites bypass token不能用于公网站点的所有者写入。网站不接收HY Key。
+
+这些检查尚未代替公司电脑真实HY调用；先看这次单款结果，再决定扩大。
