@@ -60,7 +60,10 @@ def main():
         print('没有有效模型分类；atlas_payload.json仅供诊断，网站会拒绝作为分类更新导入。请查看recovery_report.json或run_report.json。',flush=True)
         raise SystemExit(2)
     if model_failed:
-        print('任务未全部成功：已保留有效结果，不自动同步；可检查报告后手动导入部分结果。',flush=True)
+        report_path=ROOT/'run_report.json'
+        report=json.loads(report_path.read_text(encoding='utf-8-sig')) if not a.recover_only and report_path.exists() else {}
+        if report.get('status')=='completed_with_failures':print(f"本轮已全部处理，但有{report.get('failed',0)}款校验失败；有效结果已保存，失败项另行复核。",flush=True)
+        else:print(f"本轮中途停止，尚有{report.get('unprocessed','未知')}款未处理；有效结果已保存，详见报告。",flush=True)
         raise SystemExit(2)
     print('结果已生成：atlas_payload.json。登录站点所有者账号，在“数据与自动化”页导入后才会更新线上。')
 if __name__=='__main__':main()

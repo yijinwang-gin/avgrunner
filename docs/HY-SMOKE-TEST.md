@@ -4,7 +4,7 @@
 
 本轮修复引用空白兼容、原文连续性校验和“只有选项就判基础”的误判。已补入Walking Dead官方手册；新增--include-calibration纳入原人工校准50款，--refresh-classification显式刷新旧提示词结果并跳过已完成的同源v5结果。
 
-普通HY聊天API尚未接入自动搜索；提示词写联网不会产生搜索能力。静态补充资料不等于全库联网确认。自动搜索补证接入验证前，不执行500款正式重标。
+普通HY聊天API尚未接入自动搜索；提示词写联网不会产生搜索能力。静态补充资料不等于全库联网确认。用户已选择先按现有简介和已保存的补充资料进行500款试验，联网不作为本轮前置条件；结果不是联网核验。
 
 仅准备500款请求、不调用模型：
 
@@ -44,7 +44,7 @@ python runner/automate.py --smoke-test --max-total-tokens 100000 --no-sync
 
 请求默认不强制 `response_format`，与最初提供的聊天接口调用形式一致。默认输出上限8192（包括供应商可能计入的思考tokens）、超时180秒；本机配置的 `max_output_tokens` 会优先使用。`body_options` 不可覆盖model/messages/stream/token上限；旧配置如在此放过max_tokens，移至同级的max_output_tokens。不加未经验证的关闭思考参数。供应商不支持某字段时首批停止，不会自动付费重试。
 
-终端显示本批有效/失败、大类确定/待复核、累计输入/输出tokens和耗时；`run_report.json`记录本次调用数、停止原因、finish_reason、内容/思考长度。有效JSON不等于大类已确定；资料不足保留待判断是正常结果。HTTP错误显示状态码，Key不进入报告。截断、证据错误、缺少usage均停止后续批次。
+终端显示本批有效/失败、大类确定/待复核、累计输入/输出tokens和耗时；`run_report.json`记录本次调用数、停止原因、finish_reason、内容/思考长度。有效JSON不等于大类已确定；资料不足保留待判断是正常结果。HTTP错误显示状态码，Key不进入报告。单款证据校验失败只记入报告，继续后续批次；截断、JSON/协议异常、缺少usage及接口错误停止。连续3组全部无有效结果时暂停检查。单款smoke试跑失败仍停止。
 
 确认首款返回正常，再运行：
 
@@ -52,10 +52,19 @@ python runner/automate.py --smoke-test --max-total-tokens 100000 --no-sync
 python runner/automate.py --limit 20 --group-size 3 --retry-failed --max-total-tokens 2000000 --no-sync
 ```
 
-批量是分组API请求、顺序执行，首批失败停止；不是供应商Batch折扣接口。旧有效结果跳过，失败需显式retry。历史失败不再让本批成功被误报为失败，但全库剩余失败仍会显示。不要先重跑500。
+批量是分组API请求、顺序执行，单款校验失败继续、整体响应异常停止；不是供应商Batch折扣接口。旧有效结果跳过，失败需显式retry。历史失败不再让本批成功被误报为失败，但全库剩余失败仍会显示。续跑会跳过已通过的同源v5结果，不必重复支付这些产品。
 
 输出为 `runner/atlas_payload.json`。在网站以所有者账号登录，在“数据与自动化”导入该文件：服务端按AppID合并，更新已有产品，不因分类新增产品；保留其他线上作品与已缓存图片。导入成功后当前页重新读取，目录/筛选/洞察即时重算，其他设备刷新可见。只有本地生成JSON不会改线上。
 
 默认不自动拉取或推送网站，`--no-sync`保留兼容。公网读取与所有者写入权限不同，旧Sites bypass token不能用于公网站点的所有者写入。网站不接收HY Key。
 
 这些检查尚未代替公司电脑真实HY调用；先看这次单款结果，再决定扩大。
+
+## 继续500款试验
+
+```powershell
+git pull
+python runner/automate.py --limit 500 --include-calibration --refresh-classification --retry-failed --group-size 3 --max-total-tokens 20000000 --no-sync
+```
+
+completed_with_failures表示本轮已全部处理但存在单款失败，unprocessed应为0；interrupted表示中途停止，应查看stopped和unprocessed。二者都会以退出码2提示存在问题，但不丢弃有效结果。--retry-failed明确允许重新调用失败产品，不会一直重放同一失败缓存；本轮不会自动循环重试。单款失败不再阻塞后面的产品。

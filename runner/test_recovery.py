@@ -50,7 +50,7 @@ class RecoveryChecks(unittest.TestCase):
             def read(self):return json.dumps(raw).encode()
         with tempfile.TemporaryDirectory() as t,patch.object(jobs,'ROOT',pathlib.Path(t)),patch.object(jobs.urllib.request,'urlopen',return_value=Resp()) as api:
             report=jobs._run_jobs(items,[self.d],profile,'cheap',None,'fake-private-key',1000)
-            self.assertEqual(api.call_count,1);self.assertEqual(report['failed'],1);self.assertIn('VALIDATION_STOP',report['stopped'])
+            self.assertEqual(api.call_count,1);self.assertEqual(report['failed'],1);self.assertIn('RESPONSE_VALIDATION_STOP',report['stopped'])
             self.assertNotIn('fake-private-key',(pathlib.Path(t)/'run_report.json').read_text(encoding='utf-8'))
     def test_regex_does_not_decide_compound_class(self):
         from rules import extract

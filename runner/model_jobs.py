@@ -59,10 +59,11 @@ def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=
     if smoke_test:
         D=select_records(tier,include_calibration,True,refresh_classification)[:1];batch_size=1
     elif limit is not None:D=D[:limit]
-    jobs=[]
+    jobs=[];previous=model_results()
     for i in range(0,len(D),batch_size):
         records=D[i:i+batch_size];body=make_body(records,profile)
-        key=hashlib.sha256((cache_key(records,profile)+SYSTEM+(uuid.uuid4().hex if smoke_test else '')).encode()).hexdigest()
+        retrying_failed=retry_failed and any(previous.get(str(d['appid']),{}).get('validation')=='failed' for d in records)
+        key=hashlib.sha256((cache_key(records,profile)+SYSTEM+(uuid.uuid4().hex if smoke_test or retrying_failed else '')).encode()).hexdigest()
         jobs.append({'custom_id':key,'method':'POST','url':'/v1/chat/completions','body':body,'appids':[d['appid'] for d in records],'estimate':estimate(body,profile),'prompt_version':PROMPT_VERSION,'sources':{str(d['appid']):d.get('source_hash') for d in records}})
     manifest=ROOT/f'jobs_{tier}.jsonl'
     if manifest.exists():
@@ -98,6 +99,7 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
     prior_tokens_reserved=tokens_reserved
     actual={k:sum(r.get('usage',{}).get(k,0) for r in prior if r.get('status')=='received') for k in ['prompt_tokens','completion_tokens']}
     report={'mode':'online','planned':len(D),'completed_batches':0,'successful':0,'failed':0,'api_calls_this_run':0,'stopped':None,'diagnostics':[],'smoke_test':smoke_test,'prior_unresolved_requests':len(unresolved),'classified':0,'needs_review':0}
+    consecutive_invalid_batches=0
     for index,job in enumerate(jobs,1):
         cp=cachedir/(job['custom_id']+'.json');batch=[{**records[a],'_require_structure':job.get('prompt_version') in ('taxonomy-2026-12-08-v4','taxonomy-2026-12-08-v5'),'_require_core_scope':job.get('prompt_version')=='taxonomy-2026-12-08-v5'} for a in job['appids']]
         if cp.exists():response=json.loads(cp.read_text(encoding='utf-8-sig'))
@@ -126,9 +128,10 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
             entry={'job':job['custom_id'],'tier':tier,'status':'received','usage':usage,'estimated_charge_cny':cost(usage.get('prompt_tokens',0),usage.get('completion_tokens',0),profile),'includes_cache_discount':False}
             with ledger.open('a',encoding='utf-8') as f:f.write(json.dumps(entry)+'\n')
             for k in actual:actual[k]+=usage.get(k,0)
-        info=response_info(response);valid={};errors={};warning=None
+        info=response_info(response);valid={};errors={};warning=None;response_error=False
         try:valid,errors,warning=parse_response(response,batch,ALLOWED)
-        except (ValueError,TypeError,KeyError) as exc:errors={d['appid']:str(exc) for d in batch}
+        except (ValueError,TypeError,KeyError) as exc:
+            response_error=True;errors={d['appid']:str(exc) for d in batch}
         for d in batch:
             aid=d['appid'];base={'engine':'model','model':profile['model'],'tier':tier,'source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',PROMPT_VERSION),'response_info':info,'job':job['custom_id']}
             if aid in valid:
@@ -140,10 +143,15 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
         report['diagnostics'].append({'job':job['custom_id'],'appids':job['appids'],**info,'successful':len(valid),'failed':len(errors),'errors':{str(k):v for k,v in errors.items()}})
         dump(ROOT/'model_results.json',outputs)
         print(f"批次 {index}/{len(jobs)}：有效结果 {len(valid)} / 失败 {len(errors)}；大类已确定 {report['classified']} / 待复核 {report['needs_review']}；累计输入 {actual['prompt_tokens']} / 输出 {actual['completion_tokens']} tokens；耗时 {round(time.monotonic()-start)} 秒",flush=True)
-        if errors:report['stopped']='VALIDATION_STOP: 已停止，先检查run_report.json；不会继续消耗后续批次';break
+        if errors and smoke_test:report['stopped']='SMOKE_VALIDATION_STOP: 单款试跑未通过';break
+        if response_error:report['stopped']='RESPONSE_VALIDATION_STOP: 整体响应截断/JSON或协议异常，先检查报告';break
+        consecutive_invalid_batches=consecutive_invalid_batches+1 if errors and not valid else 0
+        if consecutive_invalid_batches>=3:report['stopped']='CONSECUTIVE_VALIDATION_STOP: 连续3组无有效结果，暂停检查';break
+        if errors:print('本组单款校验失败已记录，继续下一组；有效结果已保存。',flush=True)
         if len(usage_of(response))<2:report['stopped']='USAGE_MISSING_STOP';break
     report.update({'actual_usage':actual,'reserved_tokens':tokens_reserved,'reserved_cny':debited,'elapsed_seconds':round(time.monotonic()-start)})
     report['unprocessed']=max(0,len(D)-report['successful']-report['failed'])
+    report['status']='interrupted' if report['stopped'] else 'completed_with_failures' if report['failed'] else 'completed'
     dump(ROOT/'run_report.json',report)
     if report['stopped']:print(report['stopped'],flush=True)
     print('MODEL_RESULTS',json.dumps({k:v for k,v in report.items() if k!='diagnostics'},ensure_ascii=False),flush=True)
