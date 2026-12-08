@@ -26,7 +26,7 @@ def recover(root):
             try:
                 supplied=json.loads(job['body']['messages'][1]['content'])
                 # Validate the exact text originally sent, not an updated prompt's reconstruction.
-                batch=[{'appid':x['appid'],'name':x.get('name',''),'short_description':x['text'],'about_the_game':'','tags':[],'_validation_text':x['text']} for x in supplied]
+                batch=[{'appid':x['appid'],'name':x.get('name',''),'short_description':x['text'],'about_the_game':'','tags':[],'_validation_text':x['text'],'_require_structure':job.get('prompt_version')=='taxonomy-2026-12-08-v4'} for x in supplied]
                 raw=read(cp);valid,errors,warning=parse_response(raw,batch,ALLOWED)
                 for x in supplied:
                     current=products.get(x['appid'])
