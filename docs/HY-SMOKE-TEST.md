@@ -1,5 +1,22 @@
 # 本地更新与单款试跑
 
+## 保留思考并使用Flash（最新可选配置）
+
+在仓库根目录，先git pull，再运行：
+
+```powershell
+python runner/configure_model.py --model hy4-flash
+python runner/automate.py --smoke-test --max-total-tokens 100000 --no-sync
+```
+
+配置工具只修改本机cheap层，备份旧配置，保留接口、认证设置和系统中的Key；移除reasoning_effort/thinking/enable_thinking覆盖以恢复服务端默认思考，不调用API。设max_output_tokens为null时不发送max_tokens，服务端仍有自身默认和模型最大输出限制，不能保证无限生成。超时为600秒。
+
+output_tokens_reservation=65536只用于请求前的总预算预留，不会传给API或中途打断回答；100000也是请求前预算检查，不是单次输出限制。Hy4/Hy4-flash公开文档最大输出为64k；公司内部路由若不同，应按内部文档调整该预留。非流式调用只能在结束后获得真实usage，等待期间无逐token进度。
+
+当前脚本仍兼容旧配置的8192上限；必须运行上面的配置命令才能取消。也可使用同一工具切回其他本机有权调用的模型。公开文档：https://cloud.tencent.com/document/product/1823/132252 。
+
+## 原有操作与说明
+
 先在仓库根目录 `git pull`。不覆盖本机未提交的数据；如Git提示冲突先保留本地文件，勿执行reset。已配置的 `runner/model_profiles.json` 和系统凭据继续使用，不能上传Key。
 
 在仓库根目录运行：

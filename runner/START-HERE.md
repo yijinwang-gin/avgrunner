@@ -1,5 +1,7 @@
 # 本地运行与故障修复
 
+如需保留思考并切换Flash：在仓库根目录运行 `python runner/configure_model.py --model hy4-flash`，再执行下方单款试跑。工具备份本机配置，撤销之前的关闭思考参数，不发送输出token上限，等待最多600秒；不改接口和Key，不调用API。详见docs/HY-SMOKE-TEST.md。
+
 ## 已配置HY且保存了旧运行数据
 
 不要删除旧目录、model_cache、jobs_*.jsonl、model_results.json或usage.jsonl。补丁只覆盖Python脚本，不覆盖配置、数据或缓存。正在运行的任务结束后再替换脚本。

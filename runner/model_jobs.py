@@ -15,9 +15,11 @@ def make_body(records,profile):
     options=profile.get('body_options',{})
     if not isinstance(options,dict):raise ValueError('body_options must be an object')
     if set(options)&{'model','messages','stream','max_tokens','max_completion_tokens'}:raise ValueError('body_options cannot override protected request fields; use max_output_tokens')
-    cap=int(profile.get('max_output_tokens',8192))
-    if not 512<=cap<=32768:raise ValueError('max_output_tokens must be 512..32768')
-    body={**options,'model':profile['model'],'messages':[{'role':'system','content':SYSTEM},{'role':'user','content':json.dumps([request_record(d) for d in records],ensure_ascii=False)}],'max_tokens':cap,'stream':False}
+    cap=profile.get('max_output_tokens',8192)
+    if cap is not None:
+        if isinstance(cap,bool) or not isinstance(cap,int) or not 512<=cap<=65536:raise ValueError('max_output_tokens must be null or an integer in 512..65536')
+    body={**options,'model':profile['model'],'messages':[{'role':'system','content':SYSTEM},{'role':'user','content':json.dumps([request_record(d) for d in records],ensure_ascii=False)}],'stream':False}
+    if cap is not None:body['max_tokens']=cap
     if profile.get('use_response_format',False):body['response_format']={'type':'json_object'}
     return body
 
@@ -30,7 +32,9 @@ def estimate(body,profile):
     # deliberately conservative reservation to avoid spending based on averages.
     upper=len(text.encode('utf-8'))+1024
     approx=len(text)/3
-    return {'input_tokens_heuristic':round(approx),'input_tokens_reserved':upper,'output_tokens_reserved':body['max_tokens'],'reserved_cost_cny':cost(upper,body['max_tokens'],profile),'illustrative_cost_cny':cost(approx,len(json.loads(body['messages'][1]['content']))*300,profile)}
+    output=body.get('max_tokens',profile.get('output_tokens_reservation'))
+    if isinstance(output,bool) or not isinstance(output,int) or output<1:raise ValueError('Without max_output_tokens, configure a positive output_tokens_reservation for budget planning; it is not sent to the API')
+    return {'input_tokens_heuristic':round(approx),'input_tokens_reserved':upper,'output_tokens_reserved':output,'reserved_cost_cny':cost(upper,output,profile),'illustrative_cost_cny':cost(approx,len(json.loads(body['messages'][1]['content']))*300,profile)}
 
 def model_results():
     p=ROOT/'model_results.json';return json.loads(p.read_text(encoding='utf-8-sig')) if p.exists() else {}
@@ -66,7 +70,7 @@ def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=
     with manifest.open('w', encoding='utf-8') as f:
         for j in jobs:f.write(json.dumps(j,ensure_ascii=False)+'\n')
     priced=profile.get('input_per_million') is not None and profile.get('output_per_million') is not None
-    report={'tier':tier,'model':profile['model'] or '内部模型名待配置','products':len(D),'requests':len(jobs),'group_size':batch_size,'input_tokens_heuristic':sum(j['estimate']['input_tokens_heuristic'] for j in jobs),'input_tokens_reserved':sum(j['estimate']['input_tokens_reserved'] for j in jobs),'output_tokens_reserved':sum(j['estimate']['output_tokens_reserved'] for j in jobs),'illustrative_cost_cny':round(sum(j['estimate']['illustrative_cost_cny'] for j in jobs),4) if priced else None,'reserved_cost_cny':round(sum(j['estimate']['reserved_cost_cny'] for j in jobs),4) if priced else None,'pricing_date':config['pricing_checked_on'],'pricing_source':config['pricing_source'],'api_calls':0,'smoke_test':smoke_test,'note':'Token数为字符启发式估算；真实用量以usage为准。内部计费未知时不估金额，只设token上限。分组调用并非平台Batch折扣。'}
+    report={'tier':tier,'model':profile['model'] or '内部模型名待配置','products':len(D),'requests':len(jobs),'group_size':batch_size,'input_tokens_heuristic':sum(j['estimate']['input_tokens_heuristic'] for j in jobs),'input_tokens_reserved':sum(j['estimate']['input_tokens_reserved'] for j in jobs),'output_tokens_reserved':sum(j['estimate']['output_tokens_reserved'] for j in jobs),'illustrative_cost_cny':round(sum(j['estimate']['illustrative_cost_cny'] for j in jobs),4) if priced else None,'reserved_cost_cny':round(sum(j['estimate']['reserved_cost_cny'] for j in jobs),4) if priced else None,'pricing_date':config['pricing_checked_on'],'pricing_source':config['pricing_source'],'api_calls':0,'smoke_test':smoke_test,'request_output_limit':profile.get('max_output_tokens',8192),'timeout_seconds':int(profile.get('timeout_seconds',180)),'note':'输入为启发式预留；真实用量以usage为准。request_output_limit=null表示不发送输出上限，输出预留只供预算检查，不传给API，也不会中途截断回答；服务端仍有自身上限。内部计费未知时不估金额。分组调用并非平台Batch折扣。'}
     dump(ROOT/f'model_plan_{tier}.json',report);print(json.dumps(report,ensure_ascii=False,indent=2));return jobs,D,profile
 
 def run(tier,budget,batch_size,include_calibration=False,max_total_tokens=None,limit=None,retry_failed=False,smoke_test=False):
