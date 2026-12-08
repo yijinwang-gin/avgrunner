@@ -13,6 +13,7 @@ export const PRIMARY_NAMES=['基础类','替代类','复合类'] as const;
 const PRIMARY_MAP:Record<string,string>={'基础玩法':'基础类','替代玩法':'替代类','复合玩法':'复合类','基础类':'基础类','替代类':'替代类','复合类':'复合类'};
 export function primaryClass(p:any):string {
  const c=p.classification||{};
+ if(c.engine==='model'&&['基础玩法','基础类'].includes(c.primary)&&c.other_core_status!=='明确没有')return '待确认';
  if(!['model','inherited_manual','supplemental_manual'].includes(c.engine)||c.uncertain)return '待确认';
  return PRIMARY_MAP[c.primary]||'待确认';
 }
@@ -24,13 +25,15 @@ export function primaryCounts(products:any[]) {
 export const isReleasedGame=(p:any)=>!p.coming_soon&&p.release_status!=='未发售'&&(!p.type||p.type==='game')&&!p.is_demo;
 export const mechanismsOf=(p:any):any[]=>Array.isArray(p.classification?.mechanisms)?p.classification.mechanisms:[];
 export const labelsOf=(p:any)=>[...new Set(mechanismsOf(p).map(m=>mechanismLabel(m.name)))];
+export const normalizeEvidence=(value:string)=>value.replace(/\s+/gu,' ').trim();
+export const containsEvidence=(source:string,quote:string)=>!!normalizeEvidence(quote)&&normalizeEvidence(source).includes(normalizeEvidence(quote));
 export function evidenceFor(p:any,m:any):{supported:boolean;label:string;quote:string} {
  const c=p.classification||{},quote=typeof m.quote==='string'?m.quote.trim():'';
  const source=[p.short_description,p.about_the_game,p.supplemental?.text].filter(x=>typeof x==='string').join('\n');
- const exists=!!quote&&source.includes(quote);
+ const exists=containsEvidence(source,quote);
  if(exists&&c.engine==='model')return {supported:true,label:c.uncertain?'模型标注，待复核':'模型标注，未人工审查',quote};
  if(exists&&c.engine==='supplemental_manual')return {supported:true,label:'补充来源初分',quote};
- if(exists&&c.engine==='inherited_manual'&&String(c.manual_evidence||'').toLowerCase().includes(quote.toLowerCase()))return {supported:true,label:'人工初分依据',quote};
+ if(exists&&c.engine==='inherited_manual'&&containsEvidence(String(c.manual_evidence||'').toLowerCase(),quote.toLowerCase()))return {supported:true,label:'人工初分依据',quote};
  return {supported:false,label:exists?'规则线索，待确认':'机制依据待补',quote};
 }
 export function hasSupportedMechanism(p:any,name?:string) {return mechanismsOf(p).some(m=>(!name||matchesMechanism(m,name))&&evidenceFor(p,m).supported);}
@@ -85,7 +88,7 @@ export function selectCases(row:MechanismRow,scope:ReviewScope='auto',referenceY
 
 // Display groups aggregate flat tags; they are not extra HY classifications.
 export const PLAY_DIRECTIONS=[
- {name:'阅读与选择',tags:['手机互动','妄想选择','语句组合','自由对话','信息提交'],description:'阅读推进、剧情选项及其交互变式'},
+ {name:'阅读与选择',tags:['剧情选择','线性阅读','手机互动','妄想选择','语句组合','自由对话','信息提交'],description:'阅读推进、剧情选项及其交互变式'},
  {name:'探索与解谜',tags:['空间探索','调查搜证','信息检索','逻辑推理','解谜'],description:'寻找信息、搜证、推理与解谜'},
  {name:'模拟与经营',tags:['职业操作','经营管理','物品制作'],description:'职业操作、制作与经营事务'},
  {name:'养成与策略',tags:['养成','资源管理','卡牌','骰子检定','社会博弈'],description:'培养、资源配置、卡牌与策略决策'},
@@ -116,7 +119,7 @@ export function comparePositive(a:any,b:any,scope='store_page_all_reviews') {
  return yc-xc||a.appid-b.appid;
 }
 export const PRIMARY_DEFINITIONS:Record<string,string>={
- '基础类':'以阅读、点击推进和常规剧情选项为核心；也包括无分支的线性阅读。',
+ '基础类':'已确认以阅读、点击推进和常规剧情选项为主要交互；仅简介未写其他玩法时仍待确认。',
  '替代类':'其他核心交互取代常规剧情选项，例如通过检索或职业操作推进。',
  '复合类':'常规剧情选项与另一种核心玩法并存；偶发小游戏不直接算复合。',
  '待确认':'资料不足以确认选项有无或玩法地位，保留待确认。',

@@ -10,11 +10,15 @@ def credential(env_name,account):
     except Exception:return None
 def run(script,*args,env=None):subprocess.run([sys.executable,str(ROOT/script),*args],cwd=ROOT,env=env,check=True)
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--limit',type=int,default=20);ap.add_argument('--max-total-tokens',type=int,default=2_000_000);ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--no-sync',action='store_true');ap.add_argument('--recover-only',action='store_true');ap.add_argument('--retry-failed',action='store_true');ap.add_argument('--group-size',type=int,default=3);ap.add_argument('--smoke-test',action='store_true',help='Single-product explicit retry, at most one request; preserves prior ledger');a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('--limit',type=int,default=20);ap.add_argument('--max-total-tokens',type=int,default=2_000_000);ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--no-sync',action='store_true');ap.add_argument('--recover-only',action='store_true');ap.add_argument('--retry-failed',action='store_true');ap.add_argument('--group-size',type=int,default=3);ap.add_argument('--include-calibration',action='store_true');ap.add_argument('--refresh-classification',action='store_true');ap.add_argument('--smoke-test',action='store_true',help='Single-product explicit retry, at most one request; preserves prior ledger');a=ap.parse_args()
     if a.limit<1 or a.max_total_tokens<1:ap.error('limit and token cap must be positive')
     D=json.loads((ROOT/'products.json').read_text(encoding='utf-8-sig'))
+    supplemental_path=ROOT/'supplemental_sources.json'
+    supplemental=json.loads(supplemental_path.read_text(encoding='utf-8-sig')) if supplemental_path.exists() else {}
     for d in D:
+        if str(d['appid']) in supplemental:d['supplemental']=supplemental[str(d['appid'])]
         canonical={k:d.get(k) for k in ['name','short_description','about_the_game']};canonical['tags']=[{'id':t['tagid'],'rank':t.get('rank'),'name':t.get('name_en',t['name'])}for t in d.get('tags',[])]
+        if d.get('supplemental'):canonical['supplemental']={k:d['supplemental'].get(k) for k in ['text','source_url']}
         d['source_hash']=hashlib.sha256(json.dumps(canonical,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
     (ROOT/'products.json').write_text(json.dumps(D,ensure_ascii=False,indent=2), encoding='utf-8')
     model_failed=False
@@ -27,13 +31,19 @@ def main():
         finally:lock.unlink(missing_ok=True)
         model_failed=not report.get('valid_results_total') or bool(report.get('failed_results_total'))
     elif a.prepare_only:
-        run('model_jobs.py','prepare','--limit',str(a.limit),'--group-size',str(a.group_size));return
+        options=['--limit',str(a.limit),'--group-size',str(a.group_size)]
+        if a.include_calibration:options.append('--include-calibration')
+        if a.refresh_classification:options.append('--refresh-classification')
+        if a.retry_failed:options.append('--retry-failed')
+        run('model_jobs.py','prepare',*options);return
     else:
         token=credential('HY_API_KEY','hy-token')
         if not token:raise SystemExit('未配置HY凭证。请先运行 setup_runner.py；或使用 --recover-only 离线诊断已有缓存。')
         localenv=dict(os.environ);localenv['HY_API_KEY']=token
         args=[sys.executable,str(ROOT/'model_jobs.py'),'run','--limit',str(a.limit),'--max-total-tokens',str(a.max_total_tokens),'--group-size',str(a.group_size)]
         if a.retry_failed:args.append('--retry-failed')
+        if a.include_calibration:args.append('--include-calibration')
+        if a.refresh_classification:args.append('--refresh-classification')
         if a.smoke_test:args.append('--smoke-test')
         result=subprocess.run(args,cwd=ROOT,env=localenv)
         if result.returncode not in (0,2):raise SystemExit(result.returncode)

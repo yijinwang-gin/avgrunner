@@ -6,7 +6,13 @@
     "quote": "minigames throughout the story",
     "text": "minigames throughout the story\n来源摘要：发行方介绍剧情之间穿插日常小游戏，用于世界呈现、人物互动与节奏调节。包括售票机、游园活动和节奏交互。",
     "primary": "复合玩法",
-    "mechanisms": [{"name": "小游戏", "role": "补充系统", "quote": "minigames throughout the story"}],
+    "mechanisms": [
+      {
+        "name": "小游戏",
+        "role": "补充系统",
+        "quote": "minigames throughout the story"
+      }
+    ],
     "summary": "叙事冒险中穿插日常小游戏，部分用于世界呈现和人物互动，部分提供节奏调节。"
   },
   "1010600": {
@@ -18,5 +24,12 @@
     "primary": "基础玩法",
     "mechanisms": [],
     "summary": "以阅读和路线选项为主要交互的恋爱视觉小说；依据非官方攻略补充，具体系统仍可复核。"
+  },
+  "207610": {
+    "reason": "Steam简介未完整说明环境交互与动作；补官方手册。",
+    "source_url": "https://dlassets-ssl.xboxlive.com/public/content/52dbe77b-4e3e-4385-90f1-47910db896fd/GameManual/6e3adc6b-abec-4cd7-871e-1e5119892af7/en-HK/index.html",
+    "source_type": "The Walking Dead: Season One 官方游戏帮助手册；以下为独立摘句",
+    "text": "[动作推进] action scenes that require time-sensitive input\\n[环境移动] move Lee around the environment\\n[射击操作] to shoot\\n[对话选项] up to four options",
+    "summary": "官方手册分别说明动作推进、环境移动、射击与多项对话选项。分类由新提示词重新判读。"
   }
 }

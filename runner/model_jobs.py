@@ -6,7 +6,7 @@ import argparse,datetime,hashlib,json,os,pathlib,time,urllib.error,urllib.reques
 from response_tools import parse_response,response_info,usage_of
 from rules import SYSTEM,RULES,PROMPT_VERSION,request_record,cache_key,validate
 ROOT=pathlib.Path(__file__).resolve().parent
-ALLOWED={r[0] for r in RULES}|{'其他机制','调查搜证','逻辑推理','社会博弈','职业操作','资源管理','养成','卡牌','动作反应','节奏操作','物品制作','自由对话','手机互动','妄想选择','语句组合'}
+ALLOWED={r[0] for r in RULES}|{'其他机制','调查搜证','逻辑推理','社会博弈','职业操作','资源管理','养成','卡牌','动作反应','节奏操作','物品制作','自由对话','手机互动','妄想选择','语句组合','剧情选择','线性阅读'}
 SYSTEM=SYSTEM+'\n机制名称必须从以下词表选取：'+','.join(sorted(ALLOWED))+'。未知操作用其他机制并提供原句。'
 
 def dump(p,d):
@@ -39,25 +39,25 @@ def estimate(body,profile):
 def model_results():
     p=ROOT/'model_results.json';return json.loads(p.read_text(encoding='utf-8-sig')) if p.exists() else {}
 
-def select_records(tier,include_calibration=False,retry_failed=False):
+def select_records(tier,include_calibration=False,retry_failed=False,refresh_classification=False):
     D=json.loads((ROOT/'products.json').read_text(encoding='utf-8-sig'));manual={d['appid'] for d in json.loads((ROOT/'calibration_50.json').read_text(encoding='utf-8-sig'))}
     previous=model_results()
     if tier=='review':return [d for d in D if str(d['appid']) in previous and previous[str(d['appid'])].get('needs_review')]
     selected=[]
     for d in D:
-        if (not include_calibration and d['appid'] in manual) or not d.get('about_the_game') or not d.get('tags'):continue
+        if (not include_calibration and d['appid'] in manual) or not (d.get('about_the_game') or d.get('short_description') or d.get('supplemental',{}).get('text')):continue
         prev=previous.get(str(d['appid']))
         # A prompt edit must not silently re-bill valid classifications.
-        if prev and prev.get('validation')=='passed' and prev.get('source_hash')==d.get('source_hash'):continue
+        if prev and prev.get('validation')=='passed' and prev.get('source_hash')==d.get('source_hash') and (not refresh_classification or prev.get('prompt_version')==PROMPT_VERSION):continue
         if prev and prev.get('validation')=='failed' and not retry_failed:continue
         selected.append(d)
     return selected
 
-def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=False,smoke_test=False):
+def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=False,smoke_test=False,refresh_classification=False):
     config=json.loads((ROOT/'model_profiles.json').read_text(encoding='utf-8-sig'));profile=config[tier]
-    D=select_records(tier,include_calibration,retry_failed)
+    D=select_records(tier,include_calibration,retry_failed,refresh_classification)
     if smoke_test:
-        D=select_records(tier,include_calibration,True)[:1];batch_size=1
+        D=select_records(tier,include_calibration,True,refresh_classification)[:1];batch_size=1
     elif limit is not None:D=D[:limit]
     jobs=[]
     for i in range(0,len(D),batch_size):
@@ -73,8 +73,8 @@ def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=
     report={'tier':tier,'model':profile['model'] or '内部模型名待配置','products':len(D),'requests':len(jobs),'group_size':batch_size,'input_tokens_heuristic':sum(j['estimate']['input_tokens_heuristic'] for j in jobs),'input_tokens_reserved':sum(j['estimate']['input_tokens_reserved'] for j in jobs),'output_tokens_reserved':sum(j['estimate']['output_tokens_reserved'] for j in jobs),'illustrative_cost_cny':round(sum(j['estimate']['illustrative_cost_cny'] for j in jobs),4) if priced else None,'reserved_cost_cny':round(sum(j['estimate']['reserved_cost_cny'] for j in jobs),4) if priced else None,'pricing_date':config['pricing_checked_on'],'pricing_source':config['pricing_source'],'api_calls':0,'smoke_test':smoke_test,'request_output_limit':profile.get('max_output_tokens',8192),'timeout_seconds':int(profile.get('timeout_seconds',180)),'note':'输入为启发式预留；真实用量以usage为准。request_output_limit=null表示不发送输出上限，输出预留只供预算检查，不传给API，也不会中途截断回答；服务端仍有自身上限。内部计费未知时不估金额。分组调用并非平台Batch折扣。'}
     dump(ROOT/f'model_plan_{tier}.json',report);print(json.dumps(report,ensure_ascii=False,indent=2));return jobs,D,profile
 
-def run(tier,budget,batch_size,include_calibration=False,max_total_tokens=None,limit=None,retry_failed=False,smoke_test=False):
-    jobs,D,profile=prepare(tier,batch_size,include_calibration,limit,retry_failed,smoke_test)
+def run(tier,budget,batch_size,include_calibration=False,max_total_tokens=None,limit=None,retry_failed=False,smoke_test=False,refresh_classification=False):
+    jobs,D,profile=prepare(tier,batch_size,include_calibration,limit,retry_failed,smoke_test,refresh_classification)
     if smoke_test and len(D)!=1:raise RuntimeError('No eligible product for smoke test; no API request sent.')
     if not profile.get('endpoint') or not profile.get('model'):raise RuntimeError('Internal HY endpoint/model not configured; no request sent.')
     key=os.environ.get(profile['key_env'])
@@ -99,7 +99,7 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
     actual={k:sum(r.get('usage',{}).get(k,0) for r in prior if r.get('status')=='received') for k in ['prompt_tokens','completion_tokens']}
     report={'mode':'online','planned':len(D),'completed_batches':0,'successful':0,'failed':0,'api_calls_this_run':0,'stopped':None,'diagnostics':[],'smoke_test':smoke_test,'prior_unresolved_requests':len(unresolved),'classified':0,'needs_review':0}
     for index,job in enumerate(jobs,1):
-        cp=cachedir/(job['custom_id']+'.json');batch=[{**records[a],'_require_structure':job.get('prompt_version')=='taxonomy-2026-12-08-v4'} for a in job['appids']]
+        cp=cachedir/(job['custom_id']+'.json');batch=[{**records[a],'_require_structure':job.get('prompt_version') in ('taxonomy-2026-12-08-v4','taxonomy-2026-12-08-v5'),'_require_core_scope':job.get('prompt_version')=='taxonomy-2026-12-08-v5'} for a in job['appids']]
         if cp.exists():response=json.loads(cp.read_text(encoding='utf-8-sig'))
         else:
             if unresolved and not smoke_test:report['stopped']='UNRESOLVED_PRIOR_REQUEST_STOP: 旧请求计费状态未知；不要删除usage.jsonl。可用--smoke-test发起一次独立诊断，旧预留仍保留。';break
@@ -150,9 +150,9 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
     return report
 
 if __name__=='__main__':
-    ap=argparse.ArgumentParser();ap.add_argument('command',choices=['prepare','run']);ap.add_argument('--tier',choices=['cheap','review'],default='cheap');ap.add_argument('--group-size',type=int,default=3);ap.add_argument('--budget-cny',type=float);ap.add_argument('--max-total-tokens',type=int);ap.add_argument('--limit',type=int);ap.add_argument('--include-calibration',action='store_true');ap.add_argument('--retry-failed',action='store_true');ap.add_argument('--smoke-test',action='store_true');a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('command',choices=['prepare','run']);ap.add_argument('--tier',choices=['cheap','review'],default='cheap');ap.add_argument('--group-size',type=int,default=3);ap.add_argument('--budget-cny',type=float);ap.add_argument('--max-total-tokens',type=int);ap.add_argument('--limit',type=int);ap.add_argument('--include-calibration',action='store_true');ap.add_argument('--retry-failed',action='store_true');ap.add_argument('--smoke-test',action='store_true');ap.add_argument('--refresh-classification',action='store_true');a=ap.parse_args()
     if not 1<=a.group_size<=10:raise SystemExit('Group size must be 1..10')
-    if a.command=='prepare':prepare(a.tier,a.group_size,a.include_calibration,a.limit,a.retry_failed,a.smoke_test)
+    if a.command=='prepare':prepare(a.tier,a.group_size,a.include_calibration,a.limit,a.retry_failed,a.smoke_test,a.refresh_classification)
     else:
-        result=run(a.tier,a.budget_cny,a.group_size,a.include_calibration,a.max_total_tokens,a.limit,a.retry_failed,a.smoke_test)
+        result=run(a.tier,a.budget_cny,a.group_size,a.include_calibration,a.max_total_tokens,a.limit,a.retry_failed,a.smoke_test,a.refresh_classification)
         if result.get('stopped') or result.get('failed'):raise SystemExit(2)

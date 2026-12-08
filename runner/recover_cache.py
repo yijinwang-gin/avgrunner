@@ -1,6 +1,6 @@
 """Recover cached responses without importing any HTTP client or reading a key."""
 import argparse,collections,datetime,json,pathlib,time
-from rules import PROMPT_VERSION,request_record
+from rules import PROMPT_VERSION,request_record,text_of
 from response_tools import parse_response,response_info
 
 def read(p):return json.loads(p.read_text(encoding='utf-8-sig'))
@@ -26,11 +26,14 @@ def recover(root):
             try:
                 supplied=json.loads(job['body']['messages'][1]['content'])
                 # Validate the exact text originally sent, not an updated prompt's reconstruction.
-                batch=[{'appid':x['appid'],'name':x.get('name',''),'short_description':x['text'],'about_the_game':'','tags':[],'_validation_text':x['text'],'_require_structure':job.get('prompt_version')=='taxonomy-2026-12-08-v4'} for x in supplied]
+                batch=[{'appid':x['appid'],'name':x.get('name',''),'short_description':x['text'],'about_the_game':'','tags':[],'_validation_text':x['text'],'_require_structure':job.get('prompt_version') in ('taxonomy-2026-12-08-v4','taxonomy-2026-12-08-v5'),'_require_core_scope':job.get('prompt_version')=='taxonomy-2026-12-08-v5'} for x in supplied]
+                for item in batch:
+                    if item['appid'] in products:item['_original_text']=text_of(products[item['appid']])
                 raw=read(cp);valid,errors,warning=parse_response(raw,batch,ALLOWED)
                 for x in supplied:
                     current=products.get(x['appid'])
-                    if not current or request_record(current)['text']!=x['text']:
+                    original_hash=job.get('sources',{}).get(str(x['appid']))
+                    if not current or (current.get('source_hash')!=original_hash if original_hash else request_record(current)['text']!=x['text']):
                         valid.pop(x['appid'],None);errors[x['appid']]='SOURCE_CHANGED: cached text differs from current source'
             except (ValueError,KeyError,TypeError) as exc:errors={aid:str(exc) for aid in job.get('appids',[])}
             info=response_info(raw);reasons[info['finish_reason']]+=1

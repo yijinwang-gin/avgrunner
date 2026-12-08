@@ -60,9 +60,9 @@ def main():
         m=models.get(str(d['appid']))
         if m and m.get('validation')=='failed':d['classification_attempt']={'status':'failed','error':m.get('error','Unknown failure'),'response_info':m.get('response_info',{})}
         if m and m.get('source_hash')==d.get('source_hash') and m.get('validation')=='passed':
-            o=m['output'];d['classification']={**o,'uncertain':bool(o.get('uncertain') or m.get('needs_review')),'engine':'model','status':'待疑难复核' if m.get('needs_review') else '模型标注（未人工审查）','model':m['model']}
+            o=m['output'];d['classification']={**o,'uncertain':bool(o.get('uncertain') or m.get('needs_review')),'engine':'model','status':'待疑难复核' if m.get('needs_review') else '模型标注（未人工审查）','model':m['model'],'prompt_version':m.get('prompt_version')}
             d['themes']=[{'name':x,'basis':'model'} for x in o['themes']];d['settings']=[{'name':x,'basis':'model'} for x in o['settings']]
-        elif d.get('supplemental'):
+        elif d.get('supplemental',{}).get('primary'):
             s=d['supplemental'];d['classification']={'primary':s['primary'],'status':'补充来源初分','engine':'supplemental_manual','mechanisms':[{**x,'source_url':s['source_url']} for x in s['mechanisms']],'summary':s['summary']}
         ys=re.findall(r'\b(?:19|20)\d{2}\b',d.get('steam_release_date',''));d['year']=int(ys[-1]) if ys else None
         d['pool']='补充校准池' if d.get('visual_novel_rank') is None and d.get('cohort')=='已知机制校准' else 'VN标签候选池'

@@ -63,7 +63,7 @@ test('three-class chart excludes rule guesses and uncertain assignments',()=>{
  const result=api.primaryCounts([valid,rule,uncertain]);assert.equal(result['替代类'],1);assert.equal(result['复合类'],0);assert.equal(result['待确认'],2);
 });
 test('five display directions deduplicate products and retain pure reading',()=>{
- const basic=game(1,{classification:{engine:'model',primary:'基础玩法',mechanisms:[]}});
+ const basic=game(1,{classification:{engine:'model',primary:'基础玩法',other_core_status:'明确没有',mechanisms:[]}});
  const puzzle=game(2,{classification:{engine:'model',primary:'复合玩法',mechanisms:[m('解谜'),m('空间探索'),m('手机触发')]}});
  const groups=api.buildDirections([basic,puzzle]);assert.equal(groups.length,5);
  assert.equal(groups.find(g=>g.name==='阅读与选择').products.length,2);
@@ -77,5 +77,14 @@ test('positive ranking uses positive counts with compatible scope and missing la
  assert.equal(api.positiveReviews(english),null);assert.equal(api.positiveReviews(estimated).estimated,true);
  assert.deepEqual([english,exact,estimated].sort((a,b)=>api.comparePositive(a,b)).map(p=>p.appid),[2,1,3]);
  assert.equal(api.positiveReviews(exact).estimated,false);
+});
+test('evidence ignores whitespace but preserves wording and adjacency',()=>{
+ const p=game(1,{about_the_game:'Present evidence.\n\n  Allocate time.',short_description:'',classification:{engine:'model',mechanisms:[m('逻辑推理',{quote:'Present evidence.\nAllocate time.'})]}});
+ assert.equal(api.hasSupportedMechanism(p,'逻辑推理'),true);
+ p.classification.mechanisms[0].quote='Present evidence Allocate time.';assert.equal(api.hasSupportedMechanism(p),false);
+ p.about_the_game='Present evidence. A different sentence. Allocate time.';p.classification.mechanisms[0].quote='Present evidence. Allocate time.';assert.equal(api.hasSupportedMechanism(p),false);
+});
+test('legacy model choices alone do not confirm base structure',()=>{
+ assert.equal(api.primaryClass(game(1,{classification:{engine:'model',primary:'基础玩法',mechanisms:[m()]}})),'待确认');
 });
 console.log('PASS '+tests.length+' insight checks: '+tests.join('; '));

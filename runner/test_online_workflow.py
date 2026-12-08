@@ -33,7 +33,7 @@ class OnlineWorkflowChecks(unittest.TestCase):
                 body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 calls.append(body)
                 records=json.loads(body['messages'][1]['content'])
-                products=[{'appid':d['appid'],'primary':'复合玩法','choice_status':'常规选项','structure_quote':'Make dialogue choices and solve puzzles.','mechanisms':[{'name':'解谜','role':'信息推进','prominence':'核心','operation':'解开谜题推进','quote':'Make dialogue choices and solve puzzles.'}],'themes':['悬疑'],'settings':[],'uncertain':False,'summary':'剧情选择与解谜并行'} for d in records]
+                products=[{'appid':d['appid'],'primary':'复合玩法','choice_status':'常规选项','structure_quote':'Make dialogue choices and solve puzzles.','other_core_status':'明确存在','other_core_quote':'Make dialogue choices and solve puzzles.','mechanisms':[{'name':'解谜','role':'信息推进','prominence':'核心','operation':'解开谜题推进','quote':'Make dialogue choices and solve puzzles.'}],'themes':['悬疑'],'settings':[],'uncertain':False,'summary':'剧情选择与解谜并行'} for d in records]
                 raw=json.dumps({'choices':[{'finish_reason':'stop','message':{'content':json.dumps({'products':products})}}],'usage':{'prompt_tokens':123,'completion_tokens':234}}).encode()
                 self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(raw)
         server=ThreadingHTTPServer(('127.0.0.1',0),Handler);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()

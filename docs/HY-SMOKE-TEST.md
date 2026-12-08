@@ -1,5 +1,20 @@
 # 本地更新与单款试跑
 
+## v5修复与500款准备
+
+本轮修复引用空白兼容、原文连续性校验和“只有选项就判基础”的误判。已补入Walking Dead官方手册；新增--include-calibration纳入原人工校准50款，--refresh-classification显式刷新旧提示词结果并跳过已完成的同源v5结果。
+
+普通HY聊天API尚未接入自动搜索；提示词写联网不会产生搜索能力。静态补充资料不等于全库联网确认。自动搜索补证接入验证前，不执行500款正式重标。
+
+仅准备500款请求、不调用模型：
+
+```powershell
+python runner/automate.py --prepare-only --limit 500 --include-calibration --refresh-classification --retry-failed --group-size 3
+```
+
+准备报告中的products是实际可处理数，requests是分组数。正文和补充资料都空的产品跳过。过去默认跳过50款人工初分，因此--limit500不代表500款全部交给HY。日后完成联网补证后才开始正式运行；若每组预留65536输出，500款/3每组的预留已超过1000万，原200万总预算不够覆盖，须按准备报告设置整体预算。预留不是实际消耗，也不作为max_tokens发送。已完成v5的产品不重复扣费。
+
+
 ## 保留思考并使用Flash（最新可选配置）
 
 在仓库根目录，先git pull，再运行：
