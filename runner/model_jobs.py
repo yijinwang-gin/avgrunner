@@ -4,7 +4,7 @@ Online execution requires `run`, an environment key, and an explicit CNY budget.
 """
 import argparse,datetime,hashlib,json,os,pathlib,time,urllib.error,urllib.request,uuid
 from response_tools import parse_response,response_info,usage_of
-from rules import SYSTEM,RULES,PROMPT_VERSION,request_record,cache_key,validate
+from rules import SYSTEM,RULES,PROMPT_VERSION,request_record,cache_key,validate,input_sources
 ROOT=pathlib.Path(__file__).resolve().parent
 ALLOWED={r[0] for r in RULES}|{'其他机制','调查搜证','逻辑推理','社会博弈','职业操作','资源管理','养成','卡牌','动作反应','节奏操作','物品制作','自由对话','手机互动','妄想选择','语句组合','剧情选择','线性阅读'}
 SYSTEM=SYSTEM+'\n机制名称必须从以下词表选取：'+','.join(sorted(ALLOWED))+'。未知操作用其他机制并提供原句。'
@@ -48,7 +48,7 @@ def select_records(tier,include_calibration=False,retry_failed=False,refresh_cla
         if (not include_calibration and d['appid'] in manual) or not (d.get('about_the_game') or d.get('short_description') or d.get('supplemental',{}).get('text')):continue
         prev=previous.get(str(d['appid']))
         # A prompt edit must not silently re-bill valid classifications.
-        if prev and prev.get('validation')=='passed' and prev.get('source_hash')==d.get('source_hash') and (not refresh_classification or prev.get('prompt_version')==PROMPT_VERSION):continue
+        if prev and prev.get('validation')=='passed' and prev.get('source_hash')==d.get('source_hash') and (not refresh_classification or prev.get('prompt_version')==PROMPT_VERSION or prev.get('validated_with_prompt')==PROMPT_VERSION):continue
         if prev and prev.get('validation')=='failed' and not retry_failed:continue
         selected.append(d)
     return selected
@@ -64,7 +64,7 @@ def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=
         records=D[i:i+batch_size];body=make_body(records,profile)
         retrying_failed=retry_failed and any(previous.get(str(d['appid']),{}).get('validation')=='failed' for d in records)
         key=hashlib.sha256((cache_key(records,profile)+SYSTEM+(uuid.uuid4().hex if smoke_test or retrying_failed else '')).encode()).hexdigest()
-        jobs.append({'custom_id':key,'method':'POST','url':'/v1/chat/completions','body':body,'appids':[d['appid'] for d in records],'estimate':estimate(body,profile),'prompt_version':PROMPT_VERSION,'sources':{str(d['appid']):d.get('source_hash') for d in records}})
+        jobs.append({'custom_id':key,'method':'POST','url':'/v1/chat/completions','body':body,'appids':[d['appid'] for d in records],'estimate':estimate(body,profile),'prompt_version':PROMPT_VERSION,'sources':{str(d['appid']):d.get('source_hash') for d in records},'input_sources':{str(d['appid']):input_sources(d) for d in records}})
     manifest=ROOT/f'jobs_{tier}.jsonl'
     if manifest.exists():
         archive=ROOT/'job_history';archive.mkdir(exist_ok=True);manifest.replace(archive/(str(time.time_ns())+'_'+manifest.name))
@@ -101,7 +101,7 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
     report={'mode':'online','planned':len(D),'completed_batches':0,'successful':0,'failed':0,'api_calls_this_run':0,'stopped':None,'diagnostics':[],'smoke_test':smoke_test,'prior_unresolved_requests':len(unresolved),'classified':0,'needs_review':0}
     consecutive_invalid_batches=0
     for index,job in enumerate(jobs,1):
-        cp=cachedir/(job['custom_id']+'.json');batch=[{**records[a],'_require_structure':job.get('prompt_version') in ('taxonomy-2026-12-08-v4','taxonomy-2026-12-08-v5'),'_require_core_scope':job.get('prompt_version')=='taxonomy-2026-12-08-v5'} for a in job['appids']]
+        cp=cachedir/(job['custom_id']+'.json');batch=[records[a] for a in job['appids']]
         if cp.exists():response=json.loads(cp.read_text(encoding='utf-8-sig'))
         else:
             if unresolved and not smoke_test:report['stopped']='UNRESOLVED_PRIOR_REQUEST_STOP: 旧请求计费状态未知；不要删除usage.jsonl。可用--smoke-test发起一次独立诊断，旧预留仍保留。';break
@@ -133,7 +133,7 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
         except (ValueError,TypeError,KeyError) as exc:
             response_error=True;errors={d['appid']:str(exc) for d in batch}
         for d in batch:
-            aid=d['appid'];base={'engine':'model','model':profile['model'],'tier':tier,'source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',PROMPT_VERSION),'response_info':info,'job':job['custom_id']}
+            aid=d['appid'];base={'engine':'model','model':profile['model'],'tier':tier,'source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',PROMPT_VERSION),'validated_with_prompt':PROMPT_VERSION,'response_info':info,'job':job['custom_id']}
             if aid in valid:
                 p=valid[aid];outputs[str(aid)]={**base,'output':p,'needs_review':bool(warning) or p['uncertain'] or p['primary']=='待判断','validation':'passed','warning':warning}
             elif outputs.get(str(aid),{}).get('validation')!='passed':outputs[str(aid)]={**base,'validation':'failed','needs_review':True,'error':errors.get(aid,'Unknown validation failure')}

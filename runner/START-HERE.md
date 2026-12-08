@@ -1,39 +1,30 @@
-# 本地运行与故障修复
+# 本地运行（v6）
 
-如需保留思考并切换Flash：在仓库根目录运行 `python runner/configure_model.py --model hy4-flash`，再执行下方单款试跑。工具备份本机配置，撤销之前的关闭思考参数，不发送输出token上限，等待最多600秒；不改接口和Key，不调用API。详见docs/HY-SMOKE-TEST.md。
+已取消逐字引用要求。HY负责理解并输出分类、玩法标签和简短理由；程序自动保存输入文本与来源链接。模型结果未经人工核验，资料不足可保留待判断。
 
-## 已配置HY且保存了旧运行数据
+## 先恢复现有缓存：不调用HY
 
-不要删除旧目录、model_cache、jobs_*.jsonl、model_results.json或usage.jsonl。补丁只覆盖Python脚本，不覆盖配置、数据或缓存。正在运行的任务结束后再替换脚本。
-
-旧版已确认失败时，先按下方单款试跑，无需反复恢复旧报告。若希望检查旧缓存，可离线恢复，不需要Key、不联网、不调用模型：
+在仓库根目录执行：
 
 ```powershell
-python automate.py --recover-only --no-sync
+git pull
+python runner/automate.py --recover-only --no-sync
 ```
 
-程序保留旧结果备份，读取原请求清单与响应缓存，检查结束状态、完整JSON、逐款引用和机制词表。正常结束别名会兼容；显式length等截断响应不会伪装成成功。完整JSON但缺少结束状态的结果标记为待复核。
+保留原model_cache、jobs_*.jsonl、job_history、model_results.json和usage.jsonl。恢复会备份结果，重读完整原响应；仅因引用不匹配而失败的结果可恢复，截断/无正文/错误字段仍不能作为成功结果。当前来源与原请求不一致时不套用旧分类。请查看recovery_report.json的valid_results_total和failed_results_total，run_report.json仍是上次在线运行报告。atlas_payload.json才是网站导入文件；有效结果保留，不因零星失败丢弃。
 
-查看输出里的finish_reasons、有效分类数和失败数。recovery_report.json是诊断报告，atlas_payload.json才是网站导入文件。恢复零款会以退出码2结束，网站也会拒绝作为分类更新导入。部分成功可检查后手动导入，网页会显示失败数并保留线上其他产品。
-
-暂时无法恢复时，提供recovery_report.json即可分析，无需发送Key或内部模型配置。不要直接重跑500款。
-
-## 需要新调用时
-
-确保公司网络可达、沿用已有model_profiles.json，Key仍保存于系统凭据管理器。先测试少量单产品批次：
+## 继续处理其余产品
 
 ```powershell
-python automate.py --smoke-test --max-total-tokens 100000 --no-sync
+python runner/automate.py --limit 500 --include-calibration --refresh-classification --retry-failed --group-size 3 --max-total-tokens 20000000 --no-sync
 ```
 
-这是会产生真实用量的新调用。单款证据校验失败继续后面的产品；接口/响应整体异常或连续3组全部失败时才停止。只有确认响应完整、分类可用后再扩大。默认跳过既有失败项；--retry-failed明确允许重试。已有有效标注不会仅因提示词版本变化被重跑。普通批量遇未决旧请求会停止；单款试跑仅允许一次独立诊断，保留旧预留账本。详见仓库docs/HY-SMOKE-TEST.md。
+恢复后有效且同源的结果会跳过，即使最初来自旧提示词，也不重复收费。单款格式/标签校验失败记录后继续，整体接口异常/截断/JSON错误停止；连续3组全部失败暂停。completed_with_failures表示已经处理完但有个别失败；interrupted表示中途停止。
 
-每批显示成功/失败数、实际输入/输出tokens。run_report.json记录失败原因和用量；usage.jsonl是累计日志，普通批量的token预留上限不会因重跑归零；单款模式上限只约束本次诊断，历史账本仍保留。分组不代表享有Batch价格折扣，内部单价未知时不估金额。
+20,000,000是累计保守预留预算，不是实际消耗或每次输出上限。接口超时、输出上限和思考模式以本机model_profiles.json为准。需切换Flash并取消客户端输出上限时，可先运行python runner/configure_model.py --model hy4-flash；不改Key，不调用模型。
 
-## 首次从GitHub使用
+## 配置与导入
 
-Python 3.10+：python -m pip install -r requirements.txt。复制model_profiles.example.json为model_profiles.json，在本机填写内部接口及模型信息，勿提交此文件。运行python setup_runner.py，私密输入Key。已有同一Windows账户的Key可复用。
+新安装需要Python依赖：python -m pip install -r runner/requirements.txt。从runner/model_profiles.example.json复制为runner/model_profiles.json，在本机填写内部接口与模型；配置被Git忽略。python runner/setup_runner.py私密保存Key到系统凭据管理器，Key不能上传网站或Git。
 
-## 网站与数据
-
-网站导入会合并资料、保留其他线上产品并备份上次目录；分类成功、失败和版本冲突会分开报告。采集按钮只发现目录中未收录的产品，不执行HY分类。当前不做新入库追踪入口、不扩量、不创建定时任务。新增产品的图片采集能力保留。
+网页以所有者账号登录后，在数据与自动化页导入runner/atlas_payload.json才会更新线上。导入按AppID合并并保留图片；本地生成JSON不会直接改线上。网页显示模型分类和参考资料，不再用逐字引用匹配决定模型标签是否进入统计。自动联网搜索未接入；本轮用户选择按已有资料试跑。

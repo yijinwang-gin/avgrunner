@@ -13,7 +13,6 @@ export const PRIMARY_NAMES=['基础类','替代类','复合类'] as const;
 const PRIMARY_MAP:Record<string,string>={'基础玩法':'基础类','替代玩法':'替代类','复合玩法':'复合类','基础类':'基础类','替代类':'替代类','复合类':'复合类'};
 export function primaryClass(p:any):string {
  const c=p.classification||{};
- if(c.engine==='model'&&['基础玩法','基础类'].includes(c.primary)&&c.other_core_status!=='明确没有')return '待确认';
  if(!['model','inherited_manual','supplemental_manual'].includes(c.engine)||c.uncertain)return '待确认';
  return PRIMARY_MAP[c.primary]||'待确认';
 }
@@ -27,14 +26,25 @@ export const mechanismsOf=(p:any):any[]=>Array.isArray(p.classification?.mechani
 export const labelsOf=(p:any)=>[...new Set(mechanismsOf(p).map(m=>mechanismLabel(m.name)))];
 export const normalizeEvidence=(value:string)=>value.replace(/\s+/gu,' ').trim();
 export const containsEvidence=(source:string,quote:string)=>!!normalizeEvidence(quote)&&normalizeEvidence(source).includes(normalizeEvidence(quote));
-export function evidenceFor(p:any,m:any):{supported:boolean;label:string;quote:string} {
+export function classificationSources(p:any):{label:string;url:string}[] {
+ const saved=p.classification?.input_context?.sources;
+ const sources=Array.isArray(saved)?saved:[{label:'Steam商店资料',url:p.store_url||p.details_source_url},{label:p.supplemental?.source_type||'补充资料',url:p.supplemental?.source_url}];
+ const seen=new Set<string>();return sources.filter((s:any)=>s&&typeof s.url==='string'&&/^https?:\/\//i.test(s.url)&&!seen.has(s.url)&&!!seen.add(s.url)).map((s:any)=>({label:typeof s.label==='string'?s.label:'参考资料',url:s.url}));
+}
+export function classificationInput(p:any):string {
+ const saved=p.classification?.input_context?.text;
+ return typeof saved==='string'?saved:[p.short_description,p.about_the_game,p.supplemental?.text].filter(x=>typeof x==='string').join('\n');
+}
+// `supported` means a counted annotation with reference material, not verified truth.
+export function evidenceFor(p:any,m:any):{supported:boolean;label:string;quote:string;explanation:string} {
  const c=p.classification||{},quote=typeof m.quote==='string'?m.quote.trim():'';
  const source=[p.short_description,p.about_the_game,p.supplemental?.text].filter(x=>typeof x==='string').join('\n');
+ const explanation=m.operation||c.classification_reason||c.summary||'';
+ if(c.engine==='model')return {supported:!!classificationInput(p).trim(),label:c.uncertain?'模型分类，待复核':'模型分类，未人工核验',quote:'',explanation};
  const exists=containsEvidence(source,quote);
- if(exists&&c.engine==='model')return {supported:true,label:c.uncertain?'模型标注，待复核':'模型标注，未人工审查',quote};
- if(exists&&c.engine==='supplemental_manual')return {supported:true,label:'补充来源初分',quote};
- if(exists&&c.engine==='inherited_manual'&&containsEvidence(String(c.manual_evidence||'').toLowerCase(),quote.toLowerCase()))return {supported:true,label:'人工初分依据',quote};
- return {supported:false,label:exists?'规则线索，待确认':'机制依据待补',quote};
+ if(exists&&c.engine==='supplemental_manual')return {supported:true,label:'补充资料初分',quote,explanation};
+ if(exists&&c.engine==='inherited_manual'&&containsEvidence(String(c.manual_evidence||'').toLowerCase(),quote.toLowerCase()))return {supported:true,label:'人工初分依据',quote,explanation};
+ return {supported:false,label:exists?'规则线索，待确认':'待标注玩法',quote:'',explanation};
 }
 export function hasSupportedMechanism(p:any,name?:string) {return mechanismsOf(p).some(m=>(!name||matchesMechanism(m,name))&&evidenceFor(p,m).supported);}
 export function coverageOf(products:any[]) {
@@ -69,7 +79,7 @@ export function comparableScope(products:any[],requested:ReviewScope):string {
  const n=(scope:string)=>eligible.filter(p=>p.review_summary?.scope===scope).length;
  return n('store_page_all_reviews')>=n('english_language')?'store_page_all_reviews':'english_language';
 }
-export type CaseItem={kind:string;product:any;reason:string;quote:string;basis:string};
+export type CaseItem={kind:string;product:any;reason:string;quote:string;explanation:string;basis:string};
 export function selectCases(row:MechanismRow,scope:ReviewScope='auto',referenceYear=Number(new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Shanghai',year:'numeric'}))) {
  const members=row.products.filter(isReleasedGame),known=members.filter(p=>hasSupportedMechanism(p,row.name)),resolvedScope=comparableScope(known,scope);
  const market=known.filter(p=>p.is_free===false&&p.review_summary?.scope===resolvedScope&&p.review_summary.total_reviews>=MARKET_MIN_REVIEWS).sort((a,b)=>b.review_summary.total_reviews-a.review_summary.total_reviews||(b.positive_pct??-1)-(a.positive_pct??-1)||a.appid-b.appid);
@@ -79,10 +89,10 @@ export function selectCases(row:MechanismRow,scope:ReviewScope='auto',referenceY
  const countKnown=(p:any)=>new Set(mechanismsOf(p).filter(m=>evidenceFor(p,m).supported).map(m=>mechanismLabel(m.name))).size;
  const recent=known.filter(p=>p.year>=referenceYear-2&&p.year<=referenceYear&&countKnown(p)>=2).sort((a,b)=>b.year-a.year||countKnown(b)-countKnown(a)||a.appid-b.appid);
  const cases:CaseItem[]=[];
- const add=(kind:string,p:any,reason:string)=>{if(!p)return;const m=mechanism(p),basis=evidenceFor(p,m);cases.push({kind,product:p,reason,quote:basis.quote,basis:basis.label});};
- add('市场关注',market[0],`在有机制依据的付费已发售样本中，按${reviewScopeLabel(resolvedScope)}数量降序选取，至少${MARKET_MIN_REVIEWS}条。${market.length<3?'本组可比作品不足3款，仅作观察案例。':''}`);
- add('机制示例',typical[0],'有连续原文依据；优先明确标为核心、其次辅助，再比较叙事作用是否明确，不按评价热度选取。');
- add('近期组合',recent[0],`${referenceYear-2}—${referenceYear}年发售，至少两种有依据机制；按年份、机制种数选取。表示玩法组合，不认定创新。`);
+ const add=(kind:string,p:any,reason:string)=>{if(!p)return;const m=mechanism(p),basis=evidenceFor(p,m);cases.push({kind,product:p,reason,quote:basis.quote,explanation:basis.explanation,basis:basis.label});};
+ add('市场关注',market[0],`在已标注机制的付费已发售样本中，按${reviewScopeLabel(resolvedScope)}数量降序选取，至少${MARKET_MIN_REVIEWS}条。${market.length<3?'本组可比作品不足3款，仅作观察案例。':''}`);
+ add('机制示例',typical[0],'优先已标注为核心、其次辅助，再比较叙事作用是否明确，不按评价热度选取；模型分类未经人工核验。');
+ add('近期组合',recent[0],`${referenceYear-2}—${referenceYear}年发售，至少两种已标注机制；按年份、机制种数选取。表示玩法组合，不认定创新。`);
  return {cases,scope:resolvedScope,comparableCount:market.length,missing:['市场关注','机制示例','近期组合'].filter(kind=>!cases.some(c=>c.kind===kind))};
 }
 

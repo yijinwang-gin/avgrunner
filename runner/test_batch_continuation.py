@@ -4,7 +4,7 @@ import model_jobs as jobs
 
 class BatchContinuationChecks(unittest.TestCase):
     def record(self,aid):return {'appid':aid,'name':'Test','tags':[],'about_the_game':'Present evidence.','source_hash':'x'}
-    def result(self,aid,good=True):return {'appid':aid,'primary':'替代玩法','mechanisms':[{'name':'证据辩论','role':'信息推进','quote':'Present evidence.' if good else 'Invented quote.'}],'themes':[],'settings':[],'uncertain':False,'summary':'证据推进'}
+    def result(self,aid,good=True):return {'appid':aid,'primary':'替代玩法','mechanisms':[{'name':'证据辩论','role':'信息推进' if good else 'invalid role'}],'themes':[],'settings':[],'uncertain':False,'summary':'证据推进'}
     def run_fixture(self,groups,bad_ids):
         records=[self.record(aid) for group in groups for aid in group];responses=[];items=[]
         for i,group in enumerate(groups):

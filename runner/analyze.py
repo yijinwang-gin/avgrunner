@@ -1,6 +1,6 @@
 """Rule candidates, inherited manual labels, real tag clustering and cross-tabs."""
 import collections,datetime,json,math,pathlib,re
-from rules import extract,VERSION
+from rules import extract,VERSION,attach_input_context
 ROOT=pathlib.Path(__file__).resolve().parent
 MECHANIC_TAGS={'Choices Matter','Multiple Endings','Point & Click','Puzzle','Investigation','Typing','Interactive Fiction','Choose Your Own Adventure','Exploration','Dialogue Heavy','Nonlinear','Simulation','Strategy','RPG','CRPG','JRPG','Management','Card Battler','Card Game','Deckbuilding','Dice','Tabletop','Turn-Based Combat','Turn-Based Tactics','Turn-Based Strategy','Strategy RPG','Tactical RPG','Turn-Based','Action','Action-Adventure','Action RPG','Roguelike','Roguelite','Hidden Object','Escape Room','Word Game','Life Sim','Dating Sim','Shop Keeper','Crafting','Survival','Open World','Resource Management','Time Management','Colony Sim','Walking Simulator','QTE','Clicker','Idle'}
 THEME_TAGS={'Mystery','Detective','Horror','Psychological Horror','Romance','Sci-fi','Cyberpunk','Fantasy','Dark Fantasy','Comedy','Dark Comedy','Dark Humor','Historical','Crime','Supernatural','Military','Political','Space','Dystopian','Artificial Intelligence','Superhero','Vampires','Pirates','Werewolves','Post-apocalyptic','School','Time Travel','Lovecraftian','Noir','Thriller','Zombies','Demons','LGBTQ+','Otome'}
@@ -60,7 +60,7 @@ def main():
         m=models.get(str(d['appid']))
         if m and m.get('validation')=='failed':d['classification_attempt']={'status':'failed','error':m.get('error','Unknown failure'),'response_info':m.get('response_info',{})}
         if m and m.get('source_hash')==d.get('source_hash') and m.get('validation')=='passed':
-            o=m['output'];d['classification']={**o,'uncertain':bool(o.get('uncertain') or m.get('needs_review')),'engine':'model','status':'待疑难复核' if m.get('needs_review') else '模型标注（未人工审查）','model':m['model'],'prompt_version':m.get('prompt_version')}
+            o=attach_input_context(dict(m['output']),d) if not m['output'].get('input_context') else m['output'];d['classification']={**o,'uncertain':bool(o.get('uncertain') or m.get('needs_review')),'engine':'model','status':'待疑难复核' if m.get('needs_review') else '模型标注（未人工审查）','model':m['model'],'prompt_version':m.get('prompt_version')}
             d['themes']=[{'name':x,'basis':'model'} for x in o['themes']];d['settings']=[{'name':x,'basis':'model'} for x in o['settings']]
         elif d.get('supplemental',{}).get('primary'):
             s=d['supplemental'];d['classification']={'primary':s['primary'],'status':'补充来源初分','engine':'supplemental_manual','mechanisms':[{**x,'source_url':s['source_url']} for x in s['mechanisms']],'summary':s['summary']}

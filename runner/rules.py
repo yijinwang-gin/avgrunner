@@ -53,8 +53,8 @@ def extract(d):
     if re.search(r'time loop|repeatedly play through.{0,10}loops|stuck in.{0,30}loop',text,re.I):settings.append({'name':'时间循环','basis':'description'})
     return {'engine':'rules','version':VERSION,'status':'规则候选，未语义复核','primary':primary,'primary_hint':primary_hint,'mechanisms':signals,'themes':[{'name':label,'basis':'tag:'+tag} for tag,label in THEMES.items() if tag in tags],'settings':settings,'needs_model':True,'reason':'证据匹配只负责召回；大类与耦合关系需模型/人工判读'}
 
-PROMPT_VERSION='taxonomy-2026-12-08-v5'
-SYSTEM='仅依据正文提取具体操作、作用和原句；标签只辅助题材/设定。基础=明确以阅读/常规剧情选项为主要或全部交互；替代=其他核心交互取代常规剧情选项；复合=常规选项与其他持续核心玩法并存。仅提到选择不能确定基础；未提其他玩法不代表没有，other_core_status填不明，大类待判断。偶发小游戏不直接判复合；枪械题材不等于射击玩法，悬疑不等于推理，手机/妄想选择不等于社会博弈。每条quote为一条连续短原句，不跨节选拼接；other_core_quote须支持其他核心玩法存在、明确缺席或阅读/选项为主要交互。资料不明保留待判断及uncertain=true。常规剧情选项标剧情选择；纯阅读标线性阅读。仅输出JSON，覆盖全部AppID，每作最多6条机制、各8项题材/设定、60字摘要，不输出思考或Markdown。格式：{"products":[{"appid":整数,"primary":"基础玩法|替代玩法|复合玩法|待判断|范围外候选","choice_status":"常规选项|明确无常规选项|不明","structure_quote":"选项/结构原句或空串","other_core_status":"明确没有|明确存在|不明","other_core_quote":"支持其他核心玩法状态的原句或空串","mechanisms":[{"name":"给定词表","role":"改变分支|信息推进|行动限制|补充系统|待判断","prominence":"核心|辅助|未知","operation":"具体操作","quote":"原句"}],"themes":["题材"],"settings":["设定"],"uncertain":布尔,"summary":"摘要"}]}。'
+PROMPT_VERSION='taxonomy-2026-12-08-v6'
+SYSTEM='根据输入资料理解游戏核心交互，按给定词表分类。基础=阅读推进和常规剧情选项为主；替代=其他核心交互取代常规剧情选项；复合=常规选项与其他持续核心玩法并存。仅提到选择不能证明没有其他玩法；资料不足可待判断，uncertain=true。偶发小游戏不直接判复合。题材与玩法分开：枪械题材不等于射击操作，悬疑不等于推理，手机/妄想选择不等于社会博弈。只输出分类、具体操作和简短理解理由，不抄原句、不输出引文或自行编造来源；资料和链接由程序关联。仅输出JSON，覆盖全部AppID，每作最多6条机制、各8项题材/设定。格式：{"products":[{"appid":整数,"primary":"基础玩法|替代玩法|复合玩法|待判断|范围外候选","classification_reason":"80字内说明分类理由或不确定原因","mechanisms":[{"name":"给定词表","role":"改变分支|信息推进|行动限制|补充系统|待判断","prominence":"核心|辅助|未知","operation":"简短描述玩家做什么"}],"themes":["题材"],"settings":["设定"],"uncertain":布尔,"summary":"60字内中文概述"}]}。常规剧情选项标剧情选择，纯阅读标线性阅读，不输出思考或Markdown。'
 
 def normalize_evidence(text):return re.sub(r'\s+',' ',text).strip()
 def contains_evidence(source,quote):return isinstance(quote,str) and bool(normalize_evidence(quote)) and normalize_evidence(quote) in normalize_evidence(source)
@@ -82,57 +82,51 @@ def cache_key(records,profile):
     payload={'prompt':PROMPT_VERSION,'profile':profile,'records':[request_record(d) for d in records]}
     return hashlib.sha256(json.dumps(payload,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
 
+def input_sources(record):
+    """Source links are attached by code, never accepted from model output."""
+    sources=record.get('_input_sources')
+    if sources is None:
+        sources=[]
+        url=record.get('store_url') or record.get('details_source_url')
+        if url:sources.append({'label':'Steam商店资料','url':url})
+        extra=record.get('supplemental') or {}
+        if extra.get('source_url'):sources.append({'label':extra.get('source_type') or '补充资料','url':extra['source_url']})
+    clean=[];seen=set()
+    for source in sources:
+        if not isinstance(source,dict):continue
+        url=source.get('url')
+        if not isinstance(url,str) or not url.startswith(('https://','http://')) or url in seen:continue
+        seen.add(url);clean.append({'label':str(source.get('label','参考资料')),'url':url})
+    return clean
+
+def attach_input_context(product,record):
+    text=record.get('_validation_text')
+    if text is None:text=request_record(record)['text']
+    product['input_context']={'text':text,'sources':input_sources(record),'source_hash':record.get('source_hash'),'association':'program_attached_input','classification_verified':False}
+    return product
+
 def validate(output,records):
+    """Validate schema and IDs only; semantic decisions are model annotations."""
     if not isinstance(output,dict) or not isinstance(output.get('products'),list):raise ValueError('Missing products array')
-    expected={d['appid']:d.get('_validation_text',request_record(d)['text']) for d in records};record_map={d['appid']:d for d in records};seen=set()
+    expected={d['appid'] for d in records};seen=set()
     for p in output['products']:
         if not isinstance(p,dict):raise ValueError('Invalid product object')
         aid=p.get('appid')
-        if isinstance(aid,bool) or not isinstance(aid,int):raise ValueError('Invalid appid type')
-        if aid not in expected or aid in seen:raise ValueError('Unknown/duplicate appid')
+        if isinstance(aid,bool) or not isinstance(aid,int) or aid not in expected or aid in seen:raise ValueError('Unknown/duplicate appid')
         seen.add(aid)
         if p.get('primary') not in ['基础玩法','替代玩法','复合玩法','待判断','范围外候选']:raise ValueError('Invalid primary class')
-        if record_map[aid].get('_require_structure') or 'choice_status' in p or 'structure_quote' in p:
-            status=p.get('choice_status');quote=p.get('structure_quote')
-            if status not in ['常规选项','明确无常规选项','不明'] or not isinstance(quote,str):raise ValueError('Missing/invalid structure evidence')
-            if p['primary'] in ['基础玩法','替代玩法','复合玩法']:
-                if not contains_evidence(expected[aid],quote):raise ValueError('Structure quote is not a supplied substring')
-                if status=='不明':raise ValueError('Known class requires confirmed choice status')
-                if p['primary']=='替代玩法' and status!='明确无常规选项':raise ValueError('Replacement requires explicit absence of conventional choices')
-                if p['primary']=='复合玩法' and status!='常规选项':raise ValueError('Compound requires evidence of conventional choices')
-        if record_map[aid].get('_require_core_scope'):
-            scope=p.get('other_core_status','不明');scope_quote=p.get('other_core_quote','')
-            if scope not in ['明确没有','明确存在','不明'] or not isinstance(scope_quote,str):raise ValueError('Invalid other core status')
-            if scope!='不明' and not contains_evidence(expected[aid],scope_quote):raise ValueError('Other core quote is not supplied evidence')
-            if p['primary']=='基础玩法' and scope=='明确没有':
-                explicit_base=re.search(r'kinetic novel|(?:only|pure(?:ly)?|primarily|mainly|focus|centred|centered|traditional).{0,80}(?:read|visual novel|dialogue|choice)|(?:read|visual novel|dialogue|choice).{0,80}(?:only|focus)|纯.{0,8}(?:阅读|视觉小说)|主要.{0,20}(?:阅读|剧情选项)|没有.{0,12}(?:其他玩法|额外操作)',scope_quote,re.I)
-                tag_names={t.get('name_en',t.get('name','')).strip() for t in record_map[aid].get('tags',[])}
-                conflicts=tag_names&{'Action','Quick-Time Events','QTE','Shooter','FPS','Third-Person Shooter','Combat','Puzzle','RPG','Simulation','Strategy','Management','Exploration'}
-                if not explicit_base or conflicts:scope='不明';p['other_core_status']='不明'
-            consistent=(p['primary']=='基础玩法' and scope=='明确没有') or (p['primary'] in ['替代玩法','复合玩法'] and scope=='明确存在')
-            if p['primary'] in ['基础玩法','替代玩法','复合玩法'] and not consistent:
-                p['primary']='待判断';p['uncertain']=True;p['classification_note']='简介不足以确认其他核心玩法范围，保留待判断'
-        original=record_map[aid].get('_original_text')
-        if original is None and '_validation_text' not in record_map[aid]:original=text_of(record_map[aid])
-        if original is not None:
-            for quote in [p.get('structure_quote',''),p.get('other_core_quote','')]+[m.get('quote','') for m in p.get('mechanisms',[]) if isinstance(m,dict)]:
-                if quote and not contains_evidence(original,quote):raise ValueError('Quote joins non-adjacent excerpts or is not in the original source')
         if not isinstance(p.get('mechanisms'),list) or len(p['mechanisms'])>6:raise ValueError('Invalid mechanisms')
         for m in p['mechanisms']:
             if not isinstance(m,dict) or not isinstance(m.get('name'),str):raise ValueError('Invalid mechanism object')
-            q=m.get('quote','')
-            if not contains_evidence(expected[aid],q):raise ValueError('Evidence quote is not a supplied substring')
             if m.get('role') not in ['改变分支','信息推进','行动限制','补充系统','待判断']:raise ValueError('Invalid role')
-        if p['primary'] in ['替代玩法','复合玩法'] and not p['mechanisms']:raise ValueError('Non-base category needs evidence')
-        if record_map[aid].get('_require_core_scope'):
-            other_core=[m for m in p['mechanisms'] if m.get('prominence')=='核心' and m['name'] not in ['剧情选择','线性阅读']]
-            if (p['primary']=='基础玩法' and other_core) or (p['primary'] in ['替代玩法','复合玩法'] and not other_core):
-                p['primary']='待判断';p['uncertain']=True;p['classification_note']='未充分确认其他核心玩法地位，保留待判断'
-        if 'structure_features' in p and (not isinstance(p['structure_features'],list) or any(x not in ['基础玩法','替代玩法','复合玩法'] for x in p['structure_features'])):raise ValueError('Invalid structure features')
-        for m in p['mechanisms']:
             if 'prominence' in m and m['prominence'] not in ['核心','辅助','未知']:raise ValueError('Invalid prominence')
             if 'operation' in m and not isinstance(m['operation'],str):raise ValueError('Invalid operation')
+            # Legacy quotations must not appear as verified source excerpts.
+            for key in ('quote','context','source_url'):m.pop(key,None)
+        for key in ('structure_quote','other_core_quote','input_context'):p.pop(key,None)
         if any(not isinstance(p.get(k),list) or len(p[k])>8 or any(not isinstance(x,str) for x in p[k]) for k in ['themes','settings']):raise ValueError('Invalid facets')
         if not isinstance(p.get('uncertain'),bool) or not isinstance(p.get('summary'),str):raise ValueError('Missing status/summary')
-    if seen!=set(expected):raise ValueError('Batch omitted products')
+        if 'classification_reason' in p and not isinstance(p['classification_reason'],str):raise ValueError('Invalid classification reason')
+        p.setdefault('classification_reason',p.get('summary',''))
+    if seen!=expected:raise ValueError('Batch omitted products')
     return output['products']

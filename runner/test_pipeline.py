@@ -17,8 +17,10 @@ class PipelineChecks(unittest.TestCase):
                     encoding=next((k.value for k in node.keywords if k.arg=='encoding'),None)
                     self.assertIsNotNone(encoding, f'{source.name}:{node.lineno} needs explicit encoding')
                     self.assertIn(encoding.value, ('utf-8','utf-8-sig'))
-    def test_evidence_must_exist_and_ids_complete(self):
-        validate(self.o,[self.d]);bad=copy.deepcopy(self.o);bad['products'][0]['mechanisms'][0]['quote']='Invented feature'
+    def test_quotes_optional_but_ids_and_schema_required(self):
+        validate(self.o,[self.d]);bad=copy.deepcopy(self.o);bad['products'][0]['mechanisms'][0]['quote']='Rephrased feature'
+        validate(bad,[self.d]);self.assertNotIn('quote',bad['products'][0]['mechanisms'][0])
+        bad['products'][0]['primary']='unknown category'
         with self.assertRaises(ValueError):validate(bad,[self.d])
         with self.assertRaises(ValueError):validate({'products':[]},[self.d])
     def test_negative_management_and_theme_distinction(self):

@@ -24,7 +24,7 @@ class RecoveryChecks(unittest.TestCase):
         self.assertEqual(usage_of({'data':r})['total_tokens'],14)
         self.assertEqual(len(parse_response({'data':r},[self.d],jobs.ALLOWED)[0]),1)
     def test_one_bad_product_does_not_discard_good_sibling(self):
-        d2={**self.d,'appid':2};p2={**self.p,'appid':2,'mechanisms':[{'name':'证据辩论','role':'信息推进','quote':'invented'}]}
+        d2={**self.d,'appid':2};p2={**self.p,'appid':2,'mechanisms':[{'name':'证据辩论','role':'invalid role','quote':'invented'}]}
         valid,errors,_=parse_response(self.response(products=[self.p,p2]),[self.d,d2],jobs.ALLOWED)
         self.assertEqual(set(valid),{1});self.assertEqual(set(errors),{2})
     def test_offline_recovery_uses_original_manifest_and_never_calls_api(self):

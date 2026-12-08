@@ -54,6 +54,8 @@ def main():
         (backups/('atlas_payload-'+str(time.time_ns())+'.json')).write_bytes(previous.read_bytes())
     run('analyze.py');run('enrich_media_tags.py')
     output=json.loads((ROOT/'atlas_payload.json').read_text(encoding='utf-8-sig'))
+    output['metadata']['last_operation']='offline_recovery' if a.recover_only else 'model_run'
+    (ROOT/'atlas_payload.json').write_text(json.dumps(output,ensure_ascii=False,indent=2),encoding='utf-8')
     valid=output['metadata'].get('model_valid_products',0);failed=output['metadata'].get('model_failed_products',0)
     print(f'全库有效模型结果 {valid} 款；历史/当前失败共 {failed} 款（不代表本批失败）。',flush=True)
     if output['metadata'].get('classification_export_ready') is False:
@@ -62,7 +64,8 @@ def main():
     if model_failed:
         report_path=ROOT/'run_report.json'
         report=json.loads(report_path.read_text(encoding='utf-8-sig')) if not a.recover_only and report_path.exists() else {}
-        if report.get('status')=='completed_with_failures':print(f"本轮已全部处理，但有{report.get('failed',0)}款校验失败；有效结果已保存，失败项另行复核。",flush=True)
+        if a.recover_only:print(f'离线恢复完成：有效{valid}款，仍有{failed}款无法恢复；本次没有调用模型。',flush=True)
+        elif report.get('status')=='completed_with_failures':print(f"本轮已全部处理，但有{report.get('failed',0)}款校验失败；有效结果已保存，失败项另行复核。",flush=True)
         else:print(f"本轮中途停止，尚有{report.get('unprocessed','未知')}款未处理；有效结果已保存，详见报告。",flush=True)
         raise SystemExit(2)
     print('结果已生成：atlas_payload.json。登录站点所有者账号，在“数据与自动化”页导入后才会更新线上。')

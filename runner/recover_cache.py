@@ -1,6 +1,6 @@
 """Recover cached responses without importing any HTTP client or reading a key."""
 import argparse,collections,datetime,json,pathlib,time
-from rules import PROMPT_VERSION,request_record,text_of
+from rules import PROMPT_VERSION,request_record,input_sources
 from response_tools import parse_response,response_info
 
 def read(p):return json.loads(p.read_text(encoding='utf-8-sig'))
@@ -13,6 +13,7 @@ def recover(root):
     target=root/'model_results.json';outputs=read(target) if target.exists() else {}
     if target.exists():
         backup=root/'backups';backup.mkdir(exist_ok=True);dump(backup/('model_results-'+str(time.time_ns())+'.json'),outputs)
+    original_outputs=dict(outputs)
     report={'mode':'offline-recovery','api_calls_this_run':0,'cached_batches':0,'successful':0,'failed':0,'missing_cache_batches':0,'finish_reasons':{},'diagnostics':[]}
     reasons=collections.Counter();seen=set();manifest_files=sorted((root/'job_history').glob('*.jsonl'))+sorted(root.glob('jobs_*.jsonl'))
     for manifest in manifest_files:
@@ -26,9 +27,10 @@ def recover(root):
             try:
                 supplied=json.loads(job['body']['messages'][1]['content'])
                 # Validate the exact text originally sent, not an updated prompt's reconstruction.
-                batch=[{'appid':x['appid'],'name':x.get('name',''),'short_description':x['text'],'about_the_game':'','tags':[],'_validation_text':x['text'],'_require_structure':job.get('prompt_version') in ('taxonomy-2026-12-08-v4','taxonomy-2026-12-08-v5'),'_require_core_scope':job.get('prompt_version')=='taxonomy-2026-12-08-v5'} for x in supplied]
+                batch=[{'appid':x['appid'],'name':x.get('name',''),'short_description':x['text'],'about_the_game':'','tags':[],'_validation_text':x['text']} for x in supplied]
                 for item in batch:
-                    if item['appid'] in products:item['_original_text']=text_of(products[item['appid']])
+                    if item['appid'] in products:
+                        current=products[item['appid']];item['source_hash']=current.get('source_hash');item['_input_sources']=job.get('input_sources',{}).get(str(item['appid']),input_sources(current))
                 raw=read(cp);valid,errors,warning=parse_response(raw,batch,ALLOWED)
                 for x in supplied:
                     current=products.get(x['appid'])
@@ -40,12 +42,15 @@ def recover(root):
             for aid in job.get('appids',[]):
                 old=outputs.get(str(aid),{});d=products.get(aid)
                 if not d:continue
-                # Never downgrade an existing valid result, including from a later request.
-                if old.get('validation')=='passed' and old.get('source_hash')==d.get('source_hash'):continue
-                base={'engine':'model','model':job.get('body',{}).get('model','unknown'),'tier':'cheap','source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',old.get('prompt_version','legacy-cache')),'response_info':info,'job':key,'recovered_from_cache':True}
+                # Revalidate an existing result from its own raw response, not another job.
+                original=original_outputs.get(str(aid),{})
+                if original.get('validation')=='passed' and original.get('source_hash')==d.get('source_hash'):
+                    if original.get('validated_with_prompt')==PROMPT_VERSION:continue
+                    if original.get('job') and original['job']!=key:continue
+                base={'engine':'model','model':job.get('body',{}).get('model','unknown'),'tier':'cheap','source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',old.get('prompt_version','legacy-cache')),'validated_with_prompt':PROMPT_VERSION,'response_info':info,'job':key,'recovered_from_cache':True}
                 if aid in valid:
                     p=valid[aid];outputs[str(aid)]={**base,'validation':'passed','output':p,'needs_review':bool(warning) or p['uncertain'] or p['primary']=='待判断','warning':warning}
-                elif aid in errors:outputs[str(aid)]={**base,'validation':'failed','needs_review':True,'error':errors[aid]}
+                elif aid in errors and old.get('validation')!='passed':outputs[str(aid)]={**base,'validation':'failed','needs_review':True,'error':errors[aid]}
             report['cached_batches']+=1;report['successful']+=len(valid);report['failed']+=len(errors)
             report['diagnostics'].append({'job':key,'appids':job.get('appids',[]),**info,'successful':len(valid),'failed':len(errors),'errors':{str(k):v for k,v in errors.items()}})
     report['finish_reasons']=dict(reasons)

@@ -11,10 +11,10 @@ class OnlineWorkflowChecks(unittest.TestCase):
         body=jobs.make_body([d],{'model':'test'})
         self.assertNotIn('response_format',body);self.assertEqual(body['max_tokens'],8192)
         with self.assertRaises(ValueError):jobs.make_body([d],{'model':'test','body_options':{'max_tokens':100}})
-    def test_known_compound_needs_conventional_choice_evidence(self):
+    def test_model_classification_does_not_require_verbatim_choice_evidence(self):
         d={'appid':1,'name':'Test','tags':[],'about_the_game':'Solve puzzles.','_require_structure':True}
         p={'appid':1,'primary':'复合玩法','choice_status':'不明','structure_quote':'Solve puzzles.','mechanisms':[{'name':'解谜','role':'信息推进','quote':'Solve puzzles.'}],'themes':[],'settings':[],'uncertain':False,'summary':'解谜'}
-        with self.assertRaisesRegex(ValueError,'confirmed choice'):validate({'products':[p]},[d])
+        self.assertEqual(validate({'products':[p]},[d])[0]['primary'],'复合玩法')
     def test_smoke_retains_unknown_reservations_but_allows_one_distinct_probe(self):
         d={'appid':1,'name':'Test','tags':[],'about_the_game':'Read the story.','source_hash':'x'}
         job={'custom_id':'new','appids':[1],'body':jobs.make_body([d],{'model':'test'}),'estimate':{'input_tokens_reserved':50,'output_tokens_reserved':8192,'reserved_cost_cny':None}}

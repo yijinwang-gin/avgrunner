@@ -63,3 +63,5 @@ python -m unittest discover -s runner -p 'test_*.py'
 公开站点的导入、资料采集和图片上传仅允许所有者登录后执行。所有者身份通过托管环境变量配置，不写入源码；旧的dispatch服务访问凭证本身不再授予公开站点的写权限。
 
 本轮修复与最新单款试跑步骤见 [HY-SMOKE-TEST.md](docs/HY-SMOKE-TEST.md)。默认只在本地导出JSON，网站所有者登录后导入才会更新线上。
+
+最新v6：模型只输出理解后的分类、标签和理由，来源由程序自动关联，不要求逐字引用。请先运行 `python runner/automate.py --recover-only --no-sync` 恢复旧完整缓存，再继续批量；详见 [本地运行说明](runner/START-HERE.md)。

@@ -19,9 +19,9 @@ test('regex and inherited category alone do not verify mechanisms',()=>{
  manual.classification.manual_evidence='Present evidence.';
  assert.equal(api.buildMechanisms([manual])[0].supported,1);
 });
-test('model mechanism without a supplied quote is not treated as supported',()=>{
+test('model interpretation counts as unverified annotation rather than a verified quotation',()=>{
  const invented=game(1,{classification:{engine:'model',mechanisms:[m('证据辩论',{quote:'Imaginary feature.'})]}});
- assert.equal(api.hasSupportedMechanism(invented),false);
+ assert.equal(api.hasSupportedMechanism(invented),true);assert.equal(api.evidenceFor(invented,invented.classification.mechanisms[0]).quote,'');assert.match(api.evidenceFor(invented,invented.classification.mechanisms[0]).label,/未人工核验/);
 });
 test('duplicate mechanisms and themes count a product once',()=>{
  const p=game(1,{themes:[{name:'悬疑'}],settings:[{name:'悬疑'}],classification:{engine:'model',mechanisms:[m('证据辩论',{quote:'missing'}),m(),m()]}});
@@ -78,13 +78,14 @@ test('positive ranking uses positive counts with compatible scope and missing la
  assert.deepEqual([english,exact,estimated].sort((a,b)=>api.comparePositive(a,b)).map(p=>p.appid),[2,1,3]);
  assert.equal(api.positiveReviews(exact).estimated,false);
 });
-test('evidence ignores whitespace but preserves wording and adjacency',()=>{
- const p=game(1,{about_the_game:'Present evidence.\n\n  Allocate time.',short_description:'',classification:{engine:'model',mechanisms:[m('逻辑推理',{quote:'Present evidence.\nAllocate time.'})]}});
- assert.equal(api.hasSupportedMechanism(p,'逻辑推理'),true);
- p.classification.mechanisms[0].quote='Present evidence Allocate time.';assert.equal(api.hasSupportedMechanism(p),false);
- p.about_the_game='Present evidence. A different sentence. Allocate time.';p.classification.mechanisms[0].quote='Present evidence. Allocate time.';assert.equal(api.hasSupportedMechanism(p),false);
+test('model without quotations is counted and program-linked input is available',()=>{
+ const p=game(1,{classification:{engine:'model',primary:'基础玩法',classification_reason:'阅读与选择为主',input_context:{text:'Actual submitted text',sources:[{label:'Store',url:'https://example.invalid/game'}]},mechanisms:[{name:'剧情选择',operation:'选择对话',role:'改变分支'}]}});
+ assert.equal(api.primaryClass(p),'基础类');assert.equal(api.hasSupportedMechanism(p),true);
+ assert.equal(api.classificationInput(p),'Actual submitted text');assert.equal(api.classificationSources(p)[0].url,'https://example.invalid/game');
+ const picks=api.selectCases(api.buildMechanisms([p])[0],'auto',2026);assert.equal(picks.cases[0].quote,'');assert.equal(picks.cases[0].explanation,'选择对话');
 });
-test('legacy model choices alone do not confirm base structure',()=>{
- assert.equal(api.primaryClass(game(1,{classification:{engine:'model',primary:'基础玩法',mechanisms:[m()]}})),'待确认');
+test('model without any reference text is still distinguishable from linked annotations',()=>{
+ const p=game(1,{short_description:'',about_the_game:'',classification:{engine:'model',mechanisms:[{name:'解谜',operation:'拼图'}]}});
+ assert.equal(api.hasSupportedMechanism(p),false);
 });
 console.log('PASS '+tests.length+' insight checks: '+tests.join('; '));

@@ -1,6 +1,6 @@
-"""Strict response decoding shared by online execution and offline recovery."""
+"""Response decoding and schema validation shared by online execution and offline recovery."""
 import json,re
-from rules import validate
+from rules import validate,attach_input_context
 
 NORMAL_FINISH={'stop','eos','eos_token','end_turn','stop_sequence','complete','completed','finished'}
 BAD_FINISH={'length','max_tokens','max_output_tokens','content_filter','tool_calls','function_call','error','cancelled','canceled'}
@@ -61,6 +61,6 @@ def parse_response(response,records,allowed):
             if len(items)!=1:raise ValueError('MISSING_OR_DUPLICATE_APPID')
             p=validate({'products':items},[d])[0]
             if any(m['name'] not in allowed for m in p['mechanisms']):raise ValueError('Mechanism name outside codebook')
-            valid[aid]=p
+            valid[aid]=attach_input_context(p,d)
         except (ValueError,TypeError,KeyError) as exc:errors[aid]=str(exc)
-    return valid,errors,('finish_reason missing; complete JSON and evidence validated' if not normalized else None)
+    return valid,errors,('finish_reason missing; complete JSON and schema validated' if not normalized else None)
