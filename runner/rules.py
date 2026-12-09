@@ -1,5 +1,6 @@
 """Evidence-first inexpensive extraction. Rule output remains provisional."""
-import hashlib,json,re
+import hashlib,json,pathlib,re
+from interaction_quality import validate_facts,apply_quality
 VERSION='rules-2026-12-07-v1'
 THEMES={'Mystery':'悬疑','Detective':'侦探','Horror':'恐怖','Psychological Horror':'心理恐怖','Romance':'恋爱','Sci-fi':'科幻','Cyberpunk':'赛博朋克','Fantasy':'奇幻','Dark Fantasy':'黑暗奇幻','Comedy':'喜剧','Dark Comedy':'黑色喜剧','Historical':'历史','Crime':'犯罪','Supernatural':'超自然','Military':'军事','Political':'政治'}
 SETTINGS={'Time Travel':'时间旅行','Space':'太空','Dystopian':'反乌托邦','Artificial Intelligence':'人工智能','Superhero':'超级英雄','Vampires':'吸血鬼','Pirates':'海盗','Werewolves':'狼人','Post-apocalyptic':'末世','School':'校园'}
@@ -53,8 +54,34 @@ def extract(d):
     if re.search(r'time loop|repeatedly play through.{0,10}loops|stuck in.{0,30}loop',text,re.I):settings.append({'name':'时间循环','basis':'description'})
     return {'engine':'rules','version':VERSION,'status':'规则候选，未语义复核','primary':primary,'primary_hint':primary_hint,'mechanisms':signals,'themes':[{'name':label,'basis':'tag:'+tag} for tag,label in THEMES.items() if tag in tags],'settings':settings,'needs_model':True,'reason':'证据匹配只负责召回；大类与耦合关系需模型/人工判读'}
 
-PROMPT_VERSION='taxonomy-2026-12-08-v6'
-SYSTEM='根据输入资料理解游戏核心交互，按给定词表分类。基础=阅读推进和常规剧情选项为主；替代=其他核心交互取代常规剧情选项；复合=常规选项与其他持续核心玩法并存。仅提到选择不能证明没有其他玩法；资料不足可待判断，uncertain=true。偶发小游戏不直接判复合。题材与玩法分开：枪械题材不等于射击操作，悬疑不等于推理，手机/妄想选择不等于社会博弈。只输出分类、具体操作和简短理解理由，不抄原句、不输出引文或自行编造来源；资料和链接由程序关联。仅输出JSON，覆盖全部AppID，每作最多6条机制、各8项题材/设定。格式：{"products":[{"appid":整数,"primary":"基础玩法|替代玩法|复合玩法|待判断|范围外候选","classification_reason":"80字内说明分类理由或不确定原因","mechanisms":[{"name":"给定词表","role":"改变分支|信息推进|行动限制|补充系统|待判断","prominence":"核心|辅助|未知","operation":"简短描述玩家做什么"}],"themes":["题材"],"settings":["设定"],"uncertain":布尔,"summary":"60字内中文概述"}]}。常规剧情选项标剧情选择，纯阅读标线性阅读，不输出思考或Markdown。'
+PROMPT_VERSION='taxonomy-2026-12-09-v8-facts-review'
+DIRECTIONS=('阅读与选择','探索与解谜','模拟与经营','养成与策略','战斗与操作')
+SYSTEM='根据输入资料理解游戏核心交互。基础=阅读推进和常规剧情选项为主；替代=其他核心交互取代常规剧情选项，包括手机回复、调饮等分支操作，不要求独立玩法循环；复合=常规选项与其他持续核心玩法并存。仅提到选择不能证明没有其他玩法；资料不足可待判断，uncertain=true。偶发小游戏不直接判复合。题材与玩法分开：枪械题材不等于射击操作，悬疑不等于推理，手机/妄想选择不等于社会博弈。机制参考词表不是封闭名单：无合适名称时给出简短明确的新机制名和玩家操作，不强塞其他机制、不用题材命名。记录有资料支持的有效机制，同义操作不重复，通用存档/菜单/设置不算研究机制，不为凑标签增加条目。每条机制给directions数组，从阅读与选择、探索与解谜、模拟与经营、养成与策略、战斗与操作中选择，可多选；不适合任何方向时用[]，不能强塞。机制地位分别标核心/辅助/未知，辅助百科不等于核心推理解谜。只输出分类、具体操作和简短理解理由，不抄原句、不输出引文或编造来源；资料和链接由程序关联。仅输出JSON，覆盖全部AppID，不设六条机制的截断目标，题材与设定分别只选最主要的0—3项独立概念，不能为凑满而增加，也不能拼接成校园恋爱/科幻悬疑等复合标签。格式：{"products":[{"appid":整数,"primary":"基础玩法|替代玩法|复合玩法|待判断|范围外候选","classification_reason":"80字内说明分类理由或不确定原因","mechanisms":[{"name":"标准或新机制名称","directions":["方向名称"],"role":"改变分支|信息推进|行动限制|补充系统|待判断","prominence":"核心|辅助|未知","operation":"简短描述玩家做什么"}],"themes":["题材"],"settings":["设定"],"uncertain":布尔,"summary":"60字内中文概述"}]}。常规剧情选项标剧情选择，纯阅读标线性阅读，不输出思考或Markdown。'
+
+FACT_SYSTEM='先提取可观测交互事实，再作初步分类。每产品增加interaction_facts，包含in_scope、regular_choices、replacement_interaction、independent_gameplay四项，每项格式为{"status":"yes|no|unknown","basis":"从输入资料概述支持或不足，不编造引文"}。普通对话/点击推进不证明存在可改变分支的普通选项；不见某玩法也不证明它不存在，资料不足填unknown。手机/调饮替代选项不需要独立玩法循环。每条机制增加structure_role="regular_choice|replaces_choices|independent_loop|support|unknown"和basis说明具体依据；百科/偶发小游戏仅support，不能自动升为核心。in_scope=no为范围外；普通选择yes且持续其他核心循环yes为复合；普通选择no且替代操作yes为替代；无替代、无持续其他核心玩法且阅读/常规选择明确为基础；不能唯一判断填待判断。'
+REVIEW_SYSTEM='这是独立复核阶段。先重新读取原始text，再逐项核查draft的交互事实、普通选项、替代操作、持续核心循环、机制地位和题材。draft只是待检查建议，不是事实来源。主动查找错误或缺证据，不只润色或复述。缺依据改unknown/待判断，错误删去或纠正。输出完整修正产品JSON与interaction_facts、机制structure_role和basis，增加quality_review={"decision":"confirmed|corrected|insufficient","issues":["仍未解决的问题；已修正的问题不要留在此数组"],"reason":"说明复核发现与修正/不足"}。即使同意草稿也不是人工核实，不能伪造来源。'
+def facet_vocabulary():
+    p=pathlib.Path(__file__).resolve().parent.parent/'lib'/'facet-taxonomy.json'
+    if not p.exists():return ''
+    data=json.loads(p.read_text(encoding='utf-8-sig'))
+    return '\n题材代表词：'+','.join(x['name'] for x in data['themes'])+'；设定代表词：'+','.join(x['name'] for x in data['settings'])+'。优先独立标准概念，缺匹配可用明确新词但每维不超过3项；人物名、单一事件、具体地名留内容说明。'
+SYSTEM+= '\n'+FACT_SYSTEM+facet_vocabulary()
+def normalize_model_facets(product):
+    path=pathlib.Path(__file__).resolve().parent.parent/'lib'/'facet-taxonomy.json'
+    if not path.exists():return
+    taxonomy=json.loads(path.read_text(encoding='utf-8-sig'));result={'themes':[],'settings':[]}
+    for source in ('themes','settings'):
+        for label in product[source]:
+            matched=False
+            for dimension in ('themes','settings'):
+                for group in taxonomy[dimension]:
+                    if any(term.lower() in label.lower() for term in group['terms']):
+                        result[dimension].append(group['name']);matched=True
+            if not matched:result[source].append(label)
+    for dimension,values in result.items():
+        values=list(dict.fromkeys(values))
+        if len(values)>3:raise ValueError('Too many independent facets after normalization: '+dimension)
+        product[dimension]=values
 
 def normalize_evidence(text):return re.sub(r'\s+',' ',text).strip()
 def contains_evidence(source,quote):return isinstance(quote,str) and bool(normalize_evidence(quote)) and normalize_evidence(quote) in normalize_evidence(source)
@@ -108,16 +135,21 @@ def attach_input_context(product,record):
 def validate(output,records):
     """Validate schema and IDs only; semantic decisions are model annotations."""
     if not isinstance(output,dict) or not isinstance(output.get('products'),list):raise ValueError('Missing products array')
-    expected={d['appid'] for d in records};seen=set()
+    expected={d['appid'] for d in records};byid={d['appid']:d for d in records};seen=set()
     for p in output['products']:
         if not isinstance(p,dict):raise ValueError('Invalid product object')
         aid=p.get('appid')
         if isinstance(aid,bool) or not isinstance(aid,int) or aid not in expected or aid in seen:raise ValueError('Unknown/duplicate appid')
         seen.add(aid)
         if p.get('primary') not in ['基础玩法','替代玩法','复合玩法','待判断','范围外候选']:raise ValueError('Invalid primary class')
-        if not isinstance(p.get('mechanisms'),list) or len(p['mechanisms'])>6:raise ValueError('Invalid mechanisms')
+        if not isinstance(p.get('mechanisms'),list):raise ValueError('Invalid mechanisms')
         for m in p['mechanisms']:
-            if not isinstance(m,dict) or not isinstance(m.get('name'),str):raise ValueError('Invalid mechanism object')
+            if not isinstance(m,dict) or not isinstance(m.get('name'),str) or not m['name'].strip() or len(m['name'].strip())>80:raise ValueError('Invalid mechanism object')
+            m['name']=m['name'].strip()
+            if 'directions' in m:
+                if not isinstance(m['directions'],list) or any(not isinstance(x,str) or x not in DIRECTIONS for x in m['directions']):raise ValueError('Invalid mechanism directions')
+                m['directions']=list(dict.fromkeys(m['directions']))
+                if not isinstance(m.get('operation'),str) or not m['operation'].strip():raise ValueError('Missing operation for direction annotation')
             if m.get('role') not in ['改变分支','信息推进','行动限制','补充系统','待判断']:raise ValueError('Invalid role')
             if 'prominence' in m and m['prominence'] not in ['核心','辅助','未知']:raise ValueError('Invalid prominence')
             if 'operation' in m and not isinstance(m['operation'],str):raise ValueError('Invalid operation')
@@ -128,5 +160,14 @@ def validate(output,records):
         if not isinstance(p.get('uncertain'),bool) or not isinstance(p.get('summary'),str):raise ValueError('Missing status/summary')
         if 'classification_reason' in p and not isinstance(p['classification_reason'],str):raise ValueError('Invalid classification reason')
         p.setdefault('classification_reason',p.get('summary',''))
+        record=byid[aid];required=bool(record.get('_require_interaction_facts'));review=bool(record.get('_require_quality_review'))
+        if required:
+            for key in ('themes','settings'):
+                values=list(dict.fromkeys(x.strip() for x in p[key] if x.strip()))
+                if len(values)>3:raise ValueError('Too many representative facets: '+key)
+                p[key]=values
+            normalize_model_facets(p)
+        issues=validate_facts(p,require=required,require_review=review)
+        apply_quality(p,issues,require_review=review)
     if seen!=expected:raise ValueError('Batch omitted products')
     return output['products']

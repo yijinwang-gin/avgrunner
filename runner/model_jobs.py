@@ -4,10 +4,10 @@ Online execution requires `run` and an environment key; budgets are optional.
 """
 import argparse,datetime,hashlib,json,os,pathlib,time,urllib.error,urllib.request,uuid
 from response_tools import parse_response,response_info,usage_of
-from rules import SYSTEM,RULES,PROMPT_VERSION,request_record,cache_key,validate,input_sources
+from rules import SYSTEM,REVIEW_SYSTEM,RULES,PROMPT_VERSION,request_record,cache_key,validate,input_sources
 ROOT=pathlib.Path(__file__).resolve().parent
 ALLOWED={r[0] for r in RULES}|{'其他机制','调查搜证','逻辑推理','社会博弈','职业操作','资源管理','养成','卡牌','动作反应','节奏操作','物品制作','自由对话','手机互动','妄想选择','语句组合','剧情选择','线性阅读'}
-SYSTEM=SYSTEM+'\n机制名称必须从以下词表选取：'+','.join(sorted(ALLOWED))+'。未知操作用其他机制并提供原句。'
+SYSTEM=SYSTEM+'\n可复用的机制参考名称：'+','.join(sorted(ALLOWED))+'。不匹配时允许新机制名，提供具体操作和方向建议；不要求原句。'
 
 def dump(p,d):
     tmp=p.with_suffix(p.suffix+'.tmp');tmp.write_text(json.dumps(d,ensure_ascii=False,indent=2),encoding='utf-8');tmp.replace(p)
@@ -36,11 +36,27 @@ def estimate(body,profile):
     if isinstance(output,bool) or not isinstance(output,int) or output<1:raise ValueError('Without max_output_tokens, configure a positive output_tokens_reservation for budget planning; it is not sent to the API')
     return {'input_tokens_heuristic':round(approx),'input_tokens_reserved':upper,'output_tokens_reserved':output,'reserved_cost_cny':cost(upper,output,profile),'illustrative_cost_cny':cost(approx,len(json.loads(body['messages'][1]['content']))*300,profile)}
 
+def make_review_job(draft_job,valid,records,profile):
+    selected=[d for d in records if d['appid'] in valid]
+    body=make_body(selected,profile)
+    body['messages'][0]['content']=SYSTEM+'\n'+REVIEW_SYSTEM
+    inputs=[]
+    for d in selected:
+        draft={k:v for k,v in valid[d['appid']].items() if k!='input_context'}
+        inputs.append({**request_record(d),'draft':draft})
+    body['messages'][1]['content']=json.dumps(inputs,ensure_ascii=False)
+    fingerprint=hashlib.sha256(json.dumps(body,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+    return {**draft_job,'custom_id':fingerprint+'-review','workflow_stage':'review','draft_job':draft_job['custom_id'],'appids':[d['appid'] for d in selected],'body':body,'estimate':estimate(body,profile),'retry_attempt':0,'original_job':fingerprint+'-review'}
+
 def model_results():
     p=ROOT/'model_results.json';return json.loads(p.read_text(encoding='utf-8-sig')) if p.exists() else {}
 
-def select_records(tier,include_calibration=False,retry_failed=False,refresh_classification=False):
+def select_records(tier,include_calibration=False,retry_failed=False,refresh_classification=False,review_appids=None):
     D=json.loads((ROOT/'products.json').read_text(encoding='utf-8-sig'));manual={d['appid'] for d in json.loads((ROOT/'calibration_50.json').read_text(encoding='utf-8-sig'))}
+    if review_appids:
+        selected=set(review_appids);known={d['appid'] for d in D}
+        if any(type(a) is not int or a<=0 for a in selected) or selected-known:raise ValueError('Review AppIDs must exist in local products')
+        return [d for d in D if d['appid'] in selected]
     previous=model_results()
     if tier=='review':return [d for d in D if str(d['appid']) in previous and previous[str(d['appid'])].get('needs_review')]
     selected=[]
@@ -53,18 +69,18 @@ def select_records(tier,include_calibration=False,retry_failed=False,refresh_cla
         selected.append(d)
     return selected
 
-def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=False,smoke_test=False,refresh_classification=False):
+def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=False,smoke_test=False,refresh_classification=False,review_appids=None):
     config=json.loads((ROOT/'model_profiles.json').read_text(encoding='utf-8-sig'));profile=config[tier]
-    D=select_records(tier,include_calibration,retry_failed,refresh_classification)
+    D=select_records(tier,include_calibration,retry_failed,refresh_classification,review_appids)
     if smoke_test:
-        D=select_records(tier,include_calibration,True,refresh_classification)[:1];batch_size=1
+        D=select_records(tier,include_calibration,True,refresh_classification,review_appids)[:1];batch_size=1
     elif limit is not None:D=D[:limit]
     jobs=[];previous=model_results()
     for i in range(0,len(D),batch_size):
         records=D[i:i+batch_size];body=make_body(records,profile)
         retrying_failed=retry_failed and any(previous.get(str(d['appid']),{}).get('validation')=='failed' for d in records)
         key=hashlib.sha256((cache_key(records,profile)+SYSTEM+(uuid.uuid4().hex if smoke_test or retrying_failed else '')).encode()).hexdigest()
-        jobs.append({'custom_id':key,'method':'POST','url':'/v1/chat/completions','body':body,'appids':[d['appid'] for d in records],'estimate':estimate(body,profile),'prompt_version':PROMPT_VERSION,'sources':{str(d['appid']):d.get('source_hash') for d in records},'input_sources':{str(d['appid']):input_sources(d) for d in records}})
+        jobs.append({'custom_id':key,'workflow_stage':'draft','method':'POST','url':'/v1/chat/completions','body':body,'appids':[d['appid'] for d in records],'estimate':estimate(body,profile),'prompt_version':PROMPT_VERSION,'sources':{str(d['appid']):d.get('source_hash') for d in records},'input_sources':{str(d['appid']):input_sources(d) for d in records}})
     manifest=ROOT/f'jobs_{tier}.jsonl'
     # Finish a durable temporary file before archiving/replacing the old manifest.
     temporary=manifest.with_suffix('.jsonl.tmp')
@@ -75,11 +91,11 @@ def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=
         archive=ROOT/'job_history';archive.mkdir(exist_ok=True);manifest.replace(archive/(str(time.time_ns())+'_'+manifest.name))
     temporary.replace(manifest)
     priced=profile.get('input_per_million') is not None and profile.get('output_per_million') is not None
-    report={'tier':tier,'model':profile['model'] or '内部模型名待配置','products':len(D),'requests':len(jobs),'group_size':batch_size,'input_tokens_heuristic':sum(j['estimate']['input_tokens_heuristic'] for j in jobs),'input_tokens_reserved':sum(j['estimate']['input_tokens_reserved'] for j in jobs),'output_tokens_reserved':sum(j['estimate']['output_tokens_reserved'] for j in jobs),'illustrative_cost_cny':round(sum(j['estimate']['illustrative_cost_cny'] for j in jobs),4) if priced else None,'reserved_cost_cny':round(sum(j['estimate']['reserved_cost_cny'] for j in jobs),4) if priced else None,'pricing_date':config['pricing_checked_on'],'pricing_source':config['pricing_source'],'api_calls':0,'smoke_test':smoke_test,'request_output_limit':profile.get('max_output_tokens'),'timeout_seconds':int(profile.get('timeout_seconds',180)),'note':'输入为启发式预留；真实用量以usage为准。request_output_limit=null表示不发送输出上限，输出预留只供预算检查，不传给API，也不会中途截断回答；服务端仍有自身上限。内部计费未知时不估金额。分组调用并非平台Batch折扣。'}
+    report={'tier':tier,'model':profile['model'] or '内部模型名待配置','products':len(D),'requests':len(jobs),'expected_review_requests':len(jobs),'workflow':'facts_then_independent_review','group_size':batch_size,'input_tokens_heuristic':sum(j['estimate']['input_tokens_heuristic'] for j in jobs),'input_tokens_reserved':sum(j['estimate']['input_tokens_reserved'] for j in jobs),'output_tokens_reserved':sum(j['estimate']['output_tokens_reserved'] for j in jobs),'illustrative_cost_cny':round(sum(j['estimate']['illustrative_cost_cny'] for j in jobs),4) if priced else None,'reserved_cost_cny':round(sum(j['estimate']['reserved_cost_cny'] for j in jobs),4) if priced else None,'pricing_date':config['pricing_checked_on'],'pricing_source':config['pricing_source'],'api_calls':0,'smoke_test':smoke_test,'request_output_limit':profile.get('max_output_tokens'),'timeout_seconds':int(profile.get('timeout_seconds',180)),'note':'输入为启发式预留；真实用量以usage为准。request_output_limit=null表示不发送输出上限，输出预留只供预算检查，不传给API，也不会中途截断回答；服务端仍有自身上限。内部计费未知时不估金额。分组调用并非平台Batch折扣。'}
     dump(ROOT/f'model_plan_{tier}.json',report);print(json.dumps(report,ensure_ascii=False,indent=2));return jobs,D,profile
 
-def run(tier,budget,batch_size,include_calibration=False,max_total_tokens=None,limit=None,retry_failed=False,smoke_test=False,refresh_classification=False,continue_on_server_error=False,retry_unresolved_job=None):
-    jobs,D,profile=prepare(tier,batch_size,include_calibration,limit,retry_failed,smoke_test,refresh_classification)
+def run(tier,budget,batch_size,include_calibration=False,max_total_tokens=None,limit=None,retry_failed=False,smoke_test=False,refresh_classification=False,continue_on_server_error=False,retry_unresolved_job=None,review_appids=None):
+    jobs,D,profile=prepare(tier,batch_size,include_calibration,limit,retry_failed,smoke_test,refresh_classification,review_appids)
     if smoke_test and len(D)!=1:raise RuntimeError('No eligible product for smoke test; no API request sent.')
     if not profile.get('endpoint') or not profile.get('model'):raise RuntimeError('Internal HY endpoint/model not configured; no request sent.')
     key=os.environ.get(profile['key_env'])
@@ -115,9 +131,13 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
     report['deferred_batches']=[]
     report['response_retries']=[]
     report['max_total_tokens']=max_total_tokens
+    report['draft_batches']=0;report['review_batches']=0
     jobs=list(jobs)
     for index,job in enumerate(jobs,1):
-        cp=cachedir/(job['custom_id']+'.json');batch=[records[a] for a in job['appids']]
+        cp=cachedir/(job['custom_id']+'.json');batch=[{**records[a]} for a in job['appids']]
+        if job.get('workflow_stage') in ('draft','review'):
+            for d in batch:
+                d['_require_interaction_facts']=True;d['_require_quality_review']=job['workflow_stage']=='review'
         if cp.exists():response=json.loads(cp.read_text(encoding='utf-8-sig'))
         else:
             if unresolved and not smoke_test:report['stopped']='UNRESOLVED_PRIOR_REQUEST_STOP: 旧请求计费状态未知；不要删除usage.jsonl。可用--smoke-test发起一次独立诊断，旧预留仍保留。';break
@@ -171,15 +191,35 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
             dump(ROOT/'run_report.json',report)
             print('响应无法安全修复，自动重试本批；原缓存与用量保留。',flush=True)
             continue
+        if job.get('workflow_stage')=='draft':
+            report['draft_batches']+=1
+            report['diagnostics'].append({'job':job['custom_id'],'workflow_stage':'draft','appids':job['appids'],'valid_drafts':len(valid),'failed':len(errors),'warning':warning,**info})
+            if valid:
+                review=make_review_job(job,valid,batch,profile)
+                archive=ROOT/'job_history';archive.mkdir(exist_ok=True)
+                (archive/(str(time.time_ns())+'_quality_review.jsonl')).write_text(json.dumps(review,ensure_ascii=False)+'\n',encoding='utf-8')
+                jobs.insert(index,review)
+                # Never publish drafts, including when a later review request fails.
+                batch=[d for d in batch if d['appid'] not in valid]
+                valid={}
+            if not errors:
+                if len(usage_of(response))<2 and (budget is not None or max_total_tokens is not None):report['stopped']='USAGE_MISSING_STOP';break
+                print('交互事实草稿已缓存，接下来独立复核；尚未写入最终分类。',flush=True)
+                dump(ROOT/'run_report.json',report)
+                continue
+        if job.get('workflow_stage')=='review':report['review_batches']+=1
         for d in batch:
-            aid=d['appid'];base={'engine':'model','model':profile['model'],'tier':tier,'source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',PROMPT_VERSION),'validated_with_prompt':PROMPT_VERSION,'response_info':info,'job':job['custom_id']}
+            aid=d['appid'];base={'engine':'model','model':profile['model'],'tier':tier,'source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',PROMPT_VERSION),'validated_with_prompt':PROMPT_VERSION,'response_info':info,'job':job['custom_id'],'workflow_stage':job.get('workflow_stage','legacy'),'draft_job':job.get('draft_job')}
             if aid in valid:
                 p=valid[aid];outputs[str(aid)]={**base,'output':p,'needs_review':bool(warning) or p['uncertain'] or p['primary']=='待判断','validation':'passed','warning':warning}
             elif outputs.get(str(aid),{}).get('validation')!='passed':outputs[str(aid)]={**base,'validation':'failed','needs_review':True,'error':errors.get(aid,'Unknown validation failure')}
+            elif job.get('workflow_stage') in ('draft','review'):
+                outputs[str(aid)]['needs_review']=True
+                outputs[str(aid)]['review_attempt']={'status':'failed','job':job['custom_id'],'stage':job['workflow_stage'],'error':errors.get(aid,'Unknown review failure')}
         report['completed_batches']+=1;report['successful']+=len(valid);report['failed']+=len(errors)
         report['classified']+=sum(not outputs[str(aid)]['needs_review'] for aid in valid)
         report['needs_review']+=sum(outputs[str(aid)]['needs_review'] for aid in valid)
-        report['diagnostics'].append({'job':job['custom_id'],'appids':job['appids'],**info,'warning':warning,'retry_attempt':attempt,'successful':len(valid),'failed':len(errors),'errors':{str(k):v for k,v in errors.items()}})
+        report['diagnostics'].append({'job':job['custom_id'],'appids':job['appids'],**info,'warning':warning,'workflow_stage':job.get('workflow_stage','legacy'),'retry_attempt':attempt,'successful':len(valid),'failed':len(errors),'errors':{str(k):v for k,v in errors.items()}})
         dump(ROOT/'model_results.json',outputs)
         print(f"批次 {index}/{len(jobs)}：有效结果 {len(valid)} / 失败 {len(errors)}；大类已确定 {report['classified']} / 待复核 {report['needs_review']}；累计输入 {actual['prompt_tokens']} / 输出 {actual['completion_tokens']} tokens；耗时 {round(time.monotonic()-start)} 秒",flush=True)
         if errors and smoke_test:report['stopped']='SMOKE_VALIDATION_STOP: 单款试跑未通过';break
@@ -201,9 +241,10 @@ if __name__=='__main__':
     ap=argparse.ArgumentParser();ap.add_argument('command',choices=['prepare','run']);ap.add_argument('--tier',choices=['cheap','review'],default='cheap');ap.add_argument('--group-size',type=int,default=3);ap.add_argument('--budget-cny',type=float);ap.add_argument('--max-total-tokens',type=int);ap.add_argument('--limit',type=int);ap.add_argument('--include-calibration',action='store_true');ap.add_argument('--retry-failed',action='store_true');ap.add_argument('--smoke-test',action='store_true');ap.add_argument('--refresh-classification',action='store_true')
     ap.add_argument('--continue-on-server-error',action='store_true',help='Defer HTTP 5xx batches and retry them on a later run; preserve all reservations')
     ap.add_argument('--retry-unresolved-job',help='Authorize retry of one outstanding job; preserve its existing reservation')
+    ap.add_argument('--review-appids',nargs='+',type=int,help='Explicitly reclassify only these existing AppIDs with facts and independent review')
     a=ap.parse_args()
     if not 1<=a.group_size<=10:raise SystemExit('Group size must be 1..10')
-    if a.command=='prepare':prepare(a.tier,a.group_size,a.include_calibration,a.limit,a.retry_failed,a.smoke_test,a.refresh_classification)
+    if a.command=='prepare':prepare(a.tier,a.group_size,a.include_calibration,a.limit,a.retry_failed,a.smoke_test,a.refresh_classification,a.review_appids)
     else:
-        result=run(a.tier,a.budget_cny,a.group_size,a.include_calibration,a.max_total_tokens,a.limit,a.retry_failed,a.smoke_test,a.refresh_classification,a.continue_on_server_error,a.retry_unresolved_job)
+        result=run(a.tier,a.budget_cny,a.group_size,a.include_calibration,a.max_total_tokens,a.limit,a.retry_failed,a.smoke_test,a.refresh_classification,a.continue_on_server_error,a.retry_unresolved_job,a.review_appids)
         if result.get('stopped') or result.get('failed') or result.get('deferred_batches'):raise SystemExit(2)

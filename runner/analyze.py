@@ -60,7 +60,7 @@ def main():
         m=models.get(str(d['appid']))
         if m and m.get('validation')=='failed':d['classification_attempt']={'status':'failed','error':m.get('error','Unknown failure'),'response_info':m.get('response_info',{})}
         if m and m.get('source_hash')==d.get('source_hash') and m.get('validation')=='passed':
-            o=attach_input_context(dict(m['output']),d) if not m['output'].get('input_context') else m['output'];d['classification']={**o,'uncertain':bool(o.get('uncertain') or m.get('needs_review')),'engine':'model','status':'待疑难复核' if m.get('needs_review') else '模型标注（未人工审查）','model':m['model'],'prompt_version':m.get('prompt_version')}
+            o=attach_input_context(dict(m['output']),d) if not m['output'].get('input_context') else m['output'];d['classification']={**o,'uncertain':bool(o.get('uncertain') or m.get('needs_review')),'engine':'model','status':'待疑难复核' if m.get('needs_review') else '模型标注（未人工审查）','model':m['model'],'prompt_version':m.get('prompt_version'),'quality_review_attempt':m.get('review_attempt')}
             d['themes']=[{'name':x,'basis':'model'} for x in o['themes']];d['settings']=[{'name':x,'basis':'model'} for x in o['settings']]
         elif d.get('supplemental',{}).get('primary'):
             s=d['supplemental'];d['classification']={'primary':s['primary'],'status':'补充来源初分','engine':'supplemental_manual','mechanisms':[{**x,'source_url':s['source_url']} for x in s['mechanisms']],'summary':s['summary']}

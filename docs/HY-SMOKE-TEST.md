@@ -3,21 +3,23 @@
 ## 先恢复旧缓存，不花模型tokens
 
 ```powershell
-git pull
+$env:PYTHONUTF8 = '1'
 python runner/automate.py --recover-only --no-sync
 ```
 
-v6不要求逐字引用；旧回答中quote/structure_quote改写或缺失不再造成分类失败。完整JSON按ID、词表与字段格式重新校验；实际输入文本和来源由程序自动关联。旧回答保留原提示词版本并记录本次重验版本，之后付费刷新会跳过恢复有效的同源结果。不要删除缓存、请求清单、历史清单或用量账本。
+v8保留无需逐字引用和开放机制，旧合法回答仍可重验恢复，保留原提示词版本，不自动重跑同源有效结果。新工作流先提取交互事实，再独立请求模型复核；恢复跳过草稿，只接受最终复核缓存，不把未复核草稿变成成功分类。资料和来源由程序关联，矛盾或缺证据保留待判断。不要删除缓存、清单或用量账本。
 
 recovery_report.json记录本次离线恢复，api_calls_this_run=0；run_report.json保留上次在线运行，不代表恢复又收费。导出metadata.last_operation用于区分二者。截断响应、空正文、源资料变更等情况不能保证恢复。模型解释不等于已核实事实，资料可追溯也不代表分类一定正确。
 
 ## 继续剩余产品
 
 ```powershell
-python runner/automate.py --limit 500 --include-calibration --refresh-classification --retry-failed --group-size 3 --max-total-tokens 20000000 --no-sync
+python runner/automate.py --limit 500 --include-calibration --retry-failed --group-size 3 --continue-on-server-error --no-sync
 ```
 
-纳入原人工校准50款，跳过已有效的同源v6/已按v6重验结果。每3款一组，单款格式校验失败继续；接口错误、整体JSON异常/截断或缺少usage停止；连续3组全失败暂停。不自动循环重试付费请求。已处理完但有失败标completed_with_failures，尚有未处理产品标interrupted。输出为runner/atlas_payload.json，在网站所有者登录后导入。
+纳入原校准样本，默认跳过有效同源结果。每批事实初分＋独立复核通常两次调用，各自缓存和记账；单款试跑每阶段最多一次，不自动重试。普通批量遇到无法安全修复的JSON最多追加两次重试，耗尽后记失败继续，连续三批无有效结果暂停。免费HY默认没有累计预算上限，未知请求状态仍保留账本，不无限重试。输出atlas_payload.json需由所有者导入线上。
+
+明确只复核指定产品可运行`python runner/automate.py --review-appids 412830 447530 914800 --limit 3 --no-sync`。每产品先记录普通选项、替代操作、持续核心循环与范围的事实依据，再主动找错复核；程序检查分类一致性，未解决的问题保持待判断。
 
 ## 本机模型配置
 
@@ -27,7 +29,7 @@ python runner/automate.py --limit 500 --include-calibration --refresh-classifica
 python runner/configure_model.py --model hy4-flash
 ```
 
-此工具只修改本机cheap层，备份配置，保留接口和Key；不调用API。max_output_tokens=null时不发送max_tokens，仍受服务端本身限制。默认等待600秒。output_tokens_reservation=65536仅用于发送前预算预留，不传给API，不会中途截断回答。20,000,000也是全程累计预留预算，不是预计实际消耗。单款试跑可用python runner/automate.py --smoke-test --max-total-tokens 100000 --no-sync。
+此工具只修改本机cheap层，备份配置，保留接口和Key；不调用API。max_output_tokens=null时不发送max_tokens，仍受服务端本身限制。默认等待600秒。output_tokens_reservation=65536仅用于发送前预算预留，不传给API，不会中途截断回答。默认不设累计限制；显式--max-total-tokens才按预留限制。单款试跑可用python runner/automate.py --smoke-test --no-sync，通常事实提取和复核共两次调用。
 
 ## 当前边界
 

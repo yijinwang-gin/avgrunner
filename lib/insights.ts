@@ -1,4 +1,5 @@
 // All figures and case choices are derived locally from the current catalogue.
+import {buildFacetGroups,type FacetProduct} from './facets';
 export const COMMON_PLAY_TAGS=['空间探索','调查搜证','信息检索','逻辑推理','解谜','社会博弈','职业操作','经营管理','资源管理','养成','卡牌','战斗','动作反应','节奏操作','物品制作','自由对话'];
 const LABELS:Record<string,string>={
  '证据辩论':'逻辑推理','身份讨论／投票':'社会博弈','密室解谜':'解谜','语言破译':'解谜',
@@ -42,7 +43,7 @@ export function evidenceFor(p:any,m:any):{supported:boolean;label:string;quote:s
  const c=p.classification||{},quote=typeof m.quote==='string'?m.quote.trim():'';
  const source=[p.short_description,p.about_the_game,p.supplemental?.text].filter(x=>typeof x==='string').join('\n');
  const explanation=m.operation||c.classification_reason||c.summary||'';
- if(c.engine==='model')return {supported:!!classificationInput(p).trim(),label:c.uncertain?'模型分类，待复核':'模型分类，未人工核验',quote:'',explanation};
+ if(c.engine==='model')return {supported:!!classificationInput(p).trim(),label:c.uncertain?'模型分类，待复核':c.quality_checks?.review_completed?'模型二次复核，未人工核验':'模型分类，未人工核验',quote:'',explanation};
  const exists=containsEvidence(source,quote);
  if(exists&&c.engine==='supplemental_manual')return {supported:true,label:'补充资料初分',quote,explanation};
  if(exists&&c.engine==='inherited_manual'&&containsEvidence(String(c.manual_evidence||'').toLowerCase(),quote.toLowerCase()))return {supported:true,label:'人工初分依据',quote,explanation};
@@ -53,7 +54,7 @@ export function coverageOf(products:any[]) {
  const released=products.filter(isReleasedGame),supported=released.filter(p=>hasSupportedMechanism(p));
  return {released:released.length,supported:supported.length,pending:released.length-supported.length,model:released.filter(p=>p.classification?.engine==='model').length};
 }
-export type MechanismRow={name:string;products:any[];supported:number;candidates:number;themes:{name:string;count:number}[];years:{year:number;count:number}[]};
+export type MechanismRow={name:string;products:any[];supported:number;candidates:number;themes:{name:string;count:number}[];settings:{name:string;count:number}[];years:{year:number;count:number}[]};
 export function buildMechanisms(products:any[],includeCandidates=false):MechanismRow[] {
  const groups=new Map<string,any[]>();
  for(const p of products.filter(isReleasedGame)){
@@ -63,19 +64,19 @@ export function buildMechanisms(products:any[],includeCandidates=false):Mechanis
   }
  }
  return [...groups].map(([name,members])=>{
-  const themes=new Map<string,number>(),years=new Map<number,number>();let supported=0;
+  const years=new Map<number,number>();let supported=0;
   for(const p of members){
    if(hasSupportedMechanism(p,name))supported++;
-   for(const t of new Set<string>([...(p.themes||[]),...(p.settings||[])].map((x:any)=>x.name).filter(Boolean)))themes.set(t,(themes.get(t)||0)+1);
    if(Number.isInteger(p.year))years.set(p.year,(years.get(p.year)||0)+1);
   }
-  return {name,products:members,supported,candidates:members.length-supported,themes:[...themes].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'zh')),years:[...years].map(([year,count])=>({year,count})).sort((a,b)=>a.year-b.year)};
+  return {name,products:members,supported,candidates:members.length-supported,themes:buildFacetGroups(members,'themes',1).map(({name,count})=>({name,count})),settings:buildFacetGroups(members,'settings',1).map(({name,count})=>({name,count})),years:[...years].map(([year,count])=>({year,count})).sort((a,b)=>a.year-b.year)};
  }).sort((a,b)=>b.products.length-a.products.length||a.name.localeCompare(b.name,'zh'));
 }
-export type ResearchProduct={
+export type ProductMechanism={name:string;directions?:string[];prominence?:string;operation?:string};
+export type ResearchProduct=FacetProduct&{
  appid:number;year?:number|null;coming_soon?:boolean;release_status?:string;type?:string;is_demo?:boolean;
  tags?:{name_en?:string;name?:string}[];
- classification?:{uncertain?:boolean;classification_reason?:string;summary?:string;engine?:string};
+ classification?:{uncertain?:boolean;classification_reason?:string;summary?:string;engine?:string;mechanisms?:ProductMechanism[]};
 };
 export type TagCombination={tags?:string[];appids?:number[]};
 export type ReviewScope='auto'|'english_language'|'store_page_all_reviews';
@@ -85,20 +86,54 @@ export function comparableScope(products:any[],requested:ReviewScope):string {
  const n=(scope:string)=>products.filter(p=>{const r=positiveReviews(p);return r?.scope===scope&&r.count>0;}).length;
  return n('store_page_all_reviews')>=n('english_language')?'store_page_all_reviews':'english_language';
 }
+export const REPRESENTATIVE_LIMIT=5;
 export type CaseItem={kind:string;product:any;reason:string;quote:string;explanation:string;basis:string};
-export function selectRepresentatives(products:ResearchProduct[],scope:ReviewScope='store_page_all_reviews',names?:string[]) {
- const known=[...new Map(products.filter(p=>isReleasedGame(p)&&!p.classification?.uncertain&&(names?names.some(name=>hasSupportedMechanism(p,name)):hasSupportedMechanism(p))).map(p=>[p.appid,p])).values()];
+export function representativeReason(p:ResearchProduct,mechanisms:ProductMechanism[]):string {
+ const sentence=(value:unknown,limit=160)=>{
+  if(typeof value!=='string')return '';
+  const text=value.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
+  if(!text)return '';
+  const shortened=text.length>limit?text.slice(0,limit)+'…':text;
+  return /[。！？.!?…]$/.test(shortened)?shortened:shortened+'。';
+ };
+ const summary=sentence(p.classification?.summary,120);
+ const parts:string[]=summary?[summary]:[];
+ const seen=new Set<string>();
+ for(const m of mechanisms){
+  const operation=sentence(m.operation);
+  if(!operation)continue;
+  const key=mechanismLabel(m.name)+'|'+operation;
+  if(seen.has(key))continue;
+  seen.add(key);
+  const position=m.prominence==='核心'?'主要交互':m.prominence==='辅助'?'辅助交互':m.prominence==='未知'?'地位待判断的交互':'包含的交互';
+  parts.push(`${position}是${m.name}：${operation}`);
+  if(seen.size>=3)break;
+ }
+ if(!seen.size){
+  const explanation=sentence(p.classification?.classification_reason);
+  if(explanation&&explanation!==summary)parts.push(explanation);
+  else if(!parts.length)parts.push('现有资料尚不足以说明该产品的具体玩法特征，请查看原始介绍。');
+ }
+ return parts.join('');
+}
+export function selectRepresentatives(products:ResearchProduct[],scope:ReviewScope='store_page_all_reviews',names?:string[],direction?:string) {
+ const matches=(p:ResearchProduct,m:ProductMechanism)=>(!names||names.some(name=>matchesMechanism(m,name)))&&(!direction||mechanismInDirection(m,direction))&&evidenceFor(p,m).supported;
+ const known=[...new Map(products.filter(p=>isReleasedGame(p)&&!p.classification?.uncertain&&(
+  ((!names||names.includes(BASIC_INTERACTION))&&(!direction||direction==='阅读与选择')&&primaryClass(p)==='基础类')||mechanismsOf(p).some(m=>matches(p,m))
+ )).map(p=>[p.appid,p])).values()];
  const resolvedScope=comparableScope(known,scope);
  const ranked=known.filter(p=>{const r=positiveReviews(p);return r?.scope===resolvedScope&&r.count>0;}).sort((a,b)=>comparePositive(a,b,resolvedScope));
- const cases:CaseItem[]=ranked.slice(0,3).map((p,index)=>{
-  const r=positiveReviews(p)!,m=mechanismsOf(p).find(m=>(!names||names.some(name=>matchesMechanism(m,name)))&&evidenceFor(p,m).supported);
-  const basis=m?evidenceFor(p,m):{quote:'',explanation:p.classification?.classification_reason||p.classification?.summary||'阅读、点击推进与常规剧情选择。',label:p.classification?.engine==='model'?'模型分类，未人工核验':'人工初分，待复核'};
-  return {kind:`好评代表 ${index+1}`,product:p,reason:`当前组内按${reviewScopeLabel(resolvedScope)}好评数降序第${index+1}：${r.estimated?'约':''}${r.count.toLocaleString()}条。${r.estimated?'好评数由总评价数×好评率估算。':'使用已采集的真实好评数。'}免费与付费均可入选，不据此认定历史经典或玩法创新。`,quote:basis.quote,explanation:basis.explanation,basis:basis.label};
+ const cases:CaseItem[]=ranked.slice(0,REPRESENTATIVE_LIMIT).map((p,index)=>{
+  const priority=(m:ProductMechanism)=>m.prominence==='核心'?0:m.prominence==='辅助'?1:2;
+  const relevant=mechanismsOf(p).filter(m=>matches(p,m)).sort((a,b)=>priority(a)-priority(b));
+  const m=relevant[0];
+  const basis=m?evidenceFor(p,m):{quote:'',explanation:p.classification?.classification_reason||p.classification?.summary||'',label:p.classification?.engine==='model'?'模型分类，未人工核验':'人工初分，待复核'};
+  return {kind:`好评代表 ${index+1}`,product:p,reason:representativeReason(p,relevant),quote:basis.quote,explanation:basis.explanation,basis:basis.label};
  });
  return {cases,scope:resolvedScope,comparableCount:ranked.length};
 }
-export function selectCases(row:MechanismRow,scope:ReviewScope='store_page_all_reviews') {
- return selectRepresentatives(row.products.filter(p=>hasSupportedMechanism(p,row.name)),scope,[row.name]);
+export function selectCases(row:MechanismRow,scope:ReviewScope='store_page_all_reviews',direction?:string) {
+ return selectRepresentatives(row.products.filter(p=>hasSupportedMechanism(p,row.name)),scope,[row.name],direction);
 }
 
 // Display groups aggregate flat tags; they are not extra HY classifications.
@@ -109,16 +144,57 @@ export const PLAY_DIRECTIONS=[
  {name:'养成与策略',tags:['养成','资源管理','卡牌','骰子检定','社会博弈'],description:'培养、资源配置、卡牌与策略决策'},
  {name:'战斗与操作',tags:['战斗','动作反应','节奏操作'],description:'战斗、QTE、节奏与即时操作'},
 ];
-export function buildDirections(products:any[],includeCandidates=false) {
+export const UNGROUPED_DIRECTION='待归类';
+export function mechanismDirections(m:ProductMechanism):string[] {
+ if(Array.isArray(m.directions))return [...new Set(m.directions.filter(name=>PLAY_DIRECTIONS.some(d=>d.name===name)))];
+ return PLAY_DIRECTIONS.filter(d=>d.tags.includes(mechanismLabel(m.name))).map(d=>d.name);
+}
+export function mechanismInDirection(m:ProductMechanism,direction:string):boolean {
+ const names=mechanismDirections(m);
+ return direction===UNGROUPED_DIRECTION?!names.length:names.includes(direction);
+}
+export function productInDirection(p:ResearchProduct,direction:string,name?:string):boolean {
+ if(direction==='阅读与选择'&&(!name||name===BASIC_INTERACTION)&&primaryClass(p)==='基础类')return true;
+ const matches=mechanismsOf(p).some(m=>(!name||matchesMechanism(m,name))&&mechanismInDirection(m,direction));
+ if(matches)return true;
+ return direction===UNGROUPED_DIRECTION&&!name&&primaryClass(p)!=='基础类'&&!mechanismsOf(p).some(m=>mechanismDirections(m).length&&evidenceFor(p,m).supported);
+}
+export type DirectionGroup={name:string;description:string;tags:string[];rows:MechanismRow[];products:ResearchProduct[]};
+export function buildDirections(products:ResearchProduct[],includeCandidates=false):DirectionGroup[] {
  const rows=buildMechanisms(products,includeCandidates);
- return PLAY_DIRECTIONS.map(group=>{
-  const tags=rows.filter(r=>group.tags.includes(r.name)).sort((a,b)=>group.tags.indexOf(a.name)-group.tags.indexOf(b.name));
-  const members=new Map<number,any>();
-  for(const row of tags)for(const p of row.products)members.set(p.appid,p);
-  // Pure reading has no supplementary mechanism. Preserve confirmed basic products.
+ return [...PLAY_DIRECTIONS,{name:UNGROUPED_DIRECTION,tags:[],description:'未归组机制、无方向产品与待补玩法，均保留可见'}].map(group=>{
+  const scopedRows=rows.map(row=>{
+   const members=row.products.filter(p=>productInDirection(p,group.name,row.name));
+   return members.length?buildMechanisms(members,includeCandidates).find(r=>r.name===row.name):undefined;
+  }).filter((r):r is MechanismRow=>!!r);
+  const members=new Map<number,ResearchProduct>();
+  for(const row of scopedRows)for(const p of row.products)members.set(p.appid,p);
   if(group.name==='阅读与选择')for(const p of products.filter(isReleasedGame))if(primaryClass(p)==='基础类')members.set(p.appid,p);
-  return {...group,rows:tags,products:[...members.values()]};
+  if(group.name===UNGROUPED_DIRECTION)for(const p of products.filter(isReleasedGame))if(productInDirection(p,group.name))members.set(p.appid,p);
+  return {name:group.name,description:group.description,tags:scopedRows.map(r=>r.name),rows:scopedRows,products:[...members.values()]};
  });
+}
+export function directionCoverage(products:ResearchProduct[]) {
+ const released=products.filter(isReleasedGame);
+ const ungrouped=released.filter(p=>mechanismsOf(p).some(m=>!mechanismDirections(m).length));
+ const noDirection=released.filter(p=>primaryClass(p)!=='基础类'&&!mechanismsOf(p).some(m=>mechanismDirections(m).length&&evidenceFor(p,m).supported));
+ const unmappedCore=released.filter(p=>mechanismsOf(p).some(m=>m.prominence==='核心'&&!mechanismDirections(m).length));
+ const auxiliaryOnly=released.filter(p=>primaryClass(p)!=='基础类'&&mechanismsOf(p).some(m=>mechanismDirections(m).length)&&!mechanismsOf(p).some(m=>m.prominence==='核心'&&mechanismDirections(m).length));
+ const uncertain=released.filter(p=>p.classification?.uncertain);
+ const issueProducts=[...new Map([...ungrouped,...noDirection,...uncertain].map(p=>[p.appid,p])).values()].sort((a,b)=>comparePositive(a,b));
+ return {ungrouped,noDirection,unmappedCore,auxiliaryOnly,uncertain,issueProducts};
+}
+export type DirectionFilter={direction?:string;mechanism?:string;theme?:string;setting?:string;year?:string;onlySupported?:boolean;scope?:string};
+export function directionCatalogHash(options:DirectionFilter):string {
+ const query=new URLSearchParams();
+ for(const key of ['direction','mechanism','theme','setting','year','scope'] as const)if(options[key])query.set(key,options[key]!);
+ if(options.onlySupported)query.set('supported','1');
+ return '#catalog?'+query.toString();
+}
+export function directionFilterFromHash(hash:string):DirectionFilter {
+ if(hash.split('?')[0]!=='#catalog')return {};
+ const q=new URLSearchParams(hash.split('?')[1]||'');
+ return {direction:q.get('direction')||undefined,mechanism:q.get('mechanism')||undefined,theme:q.get('theme')||undefined,...(q.get('setting')?{setting:q.get('setting')!}:{}),year:q.get('year')||undefined,scope:q.get('scope')||undefined,onlySupported:q.get('supported')==='1'};
 }
 export function positiveReviews(p:any):{count:number;estimated:boolean;scope:string}|null {
  const r=p.review_summary||{};

@@ -14,7 +14,7 @@ def recover(root):
     if target.exists():
         backup=root/'backups';backup.mkdir(exist_ok=True);dump(backup/('model_results-'+str(time.time_ns())+'.json'),outputs)
     original_outputs=dict(outputs)
-    report={'mode':'offline-recovery','api_calls_this_run':0,'cached_batches':0,'successful':0,'failed':0,'missing_cache_batches':0,'finish_reasons':{},'diagnostics':[],'manifest_errors':[],'invalid_manifest_lines':0}
+    report={'mode':'offline-recovery','draft_cache_batches':0,'api_calls_this_run':0,'cached_batches':0,'successful':0,'failed':0,'missing_cache_batches':0,'finish_reasons':{},'diagnostics':[],'manifest_errors':[],'invalid_manifest_lines':0}
     reasons=collections.Counter();seen=set();manifest_files=sorted((root/'job_history').glob('*.jsonl'))+sorted(root.glob('jobs_*.jsonl'))
     for manifest in manifest_files:
         try:lines=manifest.read_bytes().splitlines()
@@ -44,6 +44,9 @@ def recover(root):
             if key in seen:continue
             if not cp.exists():report['missing_cache_batches']+=1;continue
             seen.add(key)
+            if job.get('workflow_stage')=='draft':
+                report['draft_cache_batches']+=1
+                continue
             raw={};valid={};errors={};warning=None
             try:
                 supplied=json.loads(job['body']['messages'][1]['content'])
@@ -52,6 +55,8 @@ def recover(root):
                 for item in batch:
                     if item['appid'] in products:
                         current=products[item['appid']];item['source_hash']=current.get('source_hash');item['_input_sources']=job.get('input_sources',{}).get(str(item['appid']),input_sources(current))
+                if job.get('workflow_stage')=='review':
+                    for item in batch:item['_require_interaction_facts']=True;item['_require_quality_review']=True
                 raw=read(cp);valid,errors,warning=parse_response(raw,batch,ALLOWED)
                 for x in supplied:
                     current=products.get(x['appid'])
@@ -68,7 +73,7 @@ def recover(root):
                 if original.get('validation')=='passed' and original.get('source_hash')==d.get('source_hash'):
                     if original.get('validated_with_prompt')==PROMPT_VERSION:continue
                     if original.get('job') and original['job']!=key:continue
-                base={'engine':'model','model':job.get('body',{}).get('model','unknown'),'tier':'cheap','source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',old.get('prompt_version','legacy-cache')),'validated_with_prompt':PROMPT_VERSION,'response_info':info,'job':key,'recovered_from_cache':True}
+                base={'engine':'model','model':job.get('body',{}).get('model','unknown'),'tier':'cheap','source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',old.get('prompt_version','legacy-cache')),'validated_with_prompt':PROMPT_VERSION,'response_info':info,'job':key,'workflow_stage':job.get('workflow_stage','legacy'),'draft_job':job.get('draft_job'),'recovered_from_cache':True}
                 if aid in valid:
                     p=valid[aid];outputs[str(aid)]={**base,'validation':'passed','output':p,'needs_review':bool(warning) or p['uncertain'] or p['primary']=='待判断','warning':warning}
                 elif aid in errors and old.get('validation')!='passed':outputs[str(aid)]={**base,'validation':'failed','needs_review':True,'error':errors[aid]}

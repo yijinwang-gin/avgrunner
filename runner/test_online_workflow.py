@@ -36,6 +36,10 @@ class OnlineWorkflowChecks(unittest.TestCase):
                 calls.append(body)
                 records=json.loads(body['messages'][1]['content'])
                 products=[{'appid':d['appid'],'primary':'复合玩法','choice_status':'常规选项','structure_quote':'Make dialogue choices and solve puzzles.','other_core_status':'明确存在','other_core_quote':'Make dialogue choices and solve puzzles.','mechanisms':[{'name':'解谜','role':'信息推进','prominence':'核心','operation':'解开谜题推进','quote':'Make dialogue choices and solve puzzles.'}],'themes':['悬疑'],'settings':[],'uncertain':False,'summary':'剧情选择与解谜并行'} for d in records]
+                for p in products:
+                    p['interaction_facts']={key:{'status':status,'basis':'Local input explicitly describes dialogue choices and recurring puzzles.'} for key,status in [('in_scope','yes'),('regular_choices','yes'),('replacement_interaction','no'),('independent_gameplay','yes')]}
+                    p['mechanisms'][0].update(structure_role='independent_loop',basis='Solve puzzles is explicit in the input.')
+                    if any('draft' in d for d in records):p['quality_review']={'decision':'confirmed','issues':[],'reason':'Rechecked original local input.'}
                 raw=json.dumps({'choices':[{'finish_reason':'stop','message':{'content':json.dumps({'products':products})}}],'usage':{'prompt_tokens':123,'completion_tokens':234}}).encode()
                 self.send_response(200);self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(raw)
         server=ThreadingHTTPServer(('127.0.0.1',0),Handler);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -51,12 +55,12 @@ class OnlineWorkflowChecks(unittest.TestCase):
                 write('model_profiles.json',{'cheap':profile,'pricing_checked_on':None,'pricing_source':None})
                 env={**os.environ,'HY_API_KEY':'local-fixture-only'}
                 result=subprocess.run([sys.executable,str(root/'automate.py'),'--smoke-test','--max-total-tokens','100000','--no-sync'],env=env,capture_output=True,text=True,encoding='utf-8')
-                self.assertEqual(result.returncode,0,result.stdout+result.stderr);self.assertEqual(len(calls),1)
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr);self.assertEqual(len(calls),2)
                 out=json.loads((root/'atlas_payload.json').read_text(encoding='utf-8'))
                 self.assertEqual(out['metadata']['model_valid_products'],1);self.assertEqual(out['metadata']['model_failed_products'],1)
                 self.assertEqual(out['products'][0]['classification']['primary'],'复合玩法');self.assertFalse(out['products'][0]['classification']['uncertain'])
                 self.assertEqual(len(out['products'][0]['images']['screenshots']),1)
-                self.assertEqual(out['metadata']['run_report']['actual_usage']['total_tokens'] if 'total_tokens' in out['metadata']['run_report']['actual_usage'] else sum(out['metadata']['run_report']['actual_usage'].values()),357)
+                self.assertEqual(out['metadata']['run_report']['actual_usage']['total_tokens'] if 'total_tokens' in out['metadata']['run_report']['actual_usage'] else sum(out['metadata']['run_report']['actual_usage'].values()),714)
                 if os.environ.get('ATLAS_TEST_EXPORT'):pathlib.Path(os.environ['ATLAS_TEST_EXPORT']).write_text(json.dumps(out),encoding='utf-8')
         finally:server.shutdown();server.server_close();thread.join()
 

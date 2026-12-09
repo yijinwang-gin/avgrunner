@@ -25,7 +25,9 @@ export function mergeImport(current:Dataset,incoming:Dataset) {
   const reviews=mergeReviews(old,p);
   if(!compatible&&oldTime>=newTime){sourceConflicts++;map.set(p.appid,{...old,...reviews});continue;}
   const merged={...old,...p,...reviews,images:{...old.images,...p.images}};
-  if(p.classification?.engine==='model')classificationUpdated++;
+  const version=(c:typeof p.classification)=>Number(String(c?.prompt_version||'').match(/-v(\d+)/)?.[1]||0);
+  const retainOpenClassification=compatible&&old.classification?.engine==='model'&&version(old.classification)>=7&&version(old.classification)>version(p.classification);
+  if(p.classification?.engine==='model'&&!retainOpenClassification)classificationUpdated++;
   else if(compatible&&old.classification?.engine==='model'){
    merged.classification=old.classification;merged.themes=old.themes;merged.settings=old.settings;merged.source_hash=old.source_hash;preservedClassifications++;
   }

@@ -1,9 +1,14 @@
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
+const compile=source=>ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
+const moduleURL=code=>'data:text/javascript;base64,'+Buffer.from(code).toString('base64');
+const taxonomy=JSON.parse(await fs.readFile('lib/facet-taxonomy.json','utf8'));
+const facetsSource=(await fs.readFile('lib/facets.ts','utf8')).replace("import taxonomy from './facet-taxonomy.json';",'const taxonomy='+JSON.stringify(taxonomy)+';');
+const facetsURL=moduleURL(compile(facetsSource));const facetApi=await import(facetsURL);
 const source=await fs.readFile('lib/insights.ts','utf8');
-const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
-const api=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const code=compile(source).replace("from './facets'",'from '+JSON.stringify(facetsURL));
+const api=await import(moduleURL(code));
 const m=(name='证据辩论',extra={})=>({name,role:'信息推进',quote:'Present evidence.',...extra});
 const game=(id,extra={})=>({appid:id,name:'Game '+id,type:'game',coming_soon:false,year:2025,is_free:false,short_description:'Present evidence. Allocate time.',about_the_game:'Present evidence. Allocate time.',themes:[{name:'悬疑'}],settings:[],review_summary:{scope:'english_language',total_reviews:100},positive_pct:90,classification:{engine:'model',primary:'替代玩法',mechanisms:[m()]},...extra});
 const tests=[];
@@ -32,7 +37,15 @@ test('duplicate mechanisms and themes count a product once',()=>{
 test('representatives rank positive counts, not total reviews, dates or prominence',()=>{
  const items=[game(1,{year:2026,review_summary:{scope:'store_page_all_reviews',total_reviews:2000,total_positive:100},classification:{engine:'model',mechanisms:[m('证据辩论',{prominence:'核心'})]}}),game(2,{year:2010,review_summary:{scope:'store_page_all_reviews',total_reviews:800,total_positive:750}}),game(3,{review_summary:{scope:'store_page_all_reviews',total_reviews:600},positive_pct:90}),game(4,{review_summary:{scope:'store_page_all_reviews',total_reviews:500,total_positive:450}})];
  const picks=api.selectCases(api.buildMechanisms(items)[0]);
- assert.deepEqual(picks.cases.map(c=>c.product.appid),[2,3,4]);assert.equal(picks.comparableCount,4);assert.match(picks.cases[1].reason,/估算/);
+ assert.deepEqual(picks.cases.map(c=>c.product.appid),[2,3,4,1]);assert.equal(picks.comparableCount,4);assert.equal(api.positiveReviews(picks.cases[1].product).estimated,true);assert.doesNotMatch(picks.cases[1].reason,/好评数|降序|总评价|估算/);
+});
+test('direction and mechanism representatives display five when enough products qualify',()=>{
+ const items=Array.from({length:7},(_,index)=>game(index+1,{review_summary:{scope:'store_page_all_reviews',total_reviews:1000,total_positive:(index+1)*100}}));
+ const row=api.buildMechanisms(items)[0];
+ assert.equal(api.REPRESENTATIVE_LIMIT,5);
+ for(const picks of [api.selectCases(row),api.selectRepresentatives(items,'store_page_all_reviews',[row.name])]){
+  assert.deepEqual(picks.cases.map(c=>c.product.appid),[7,6,5,4,3]);assert.equal(picks.comparableCount,7);
+ }
 });
 test('free products qualify but rules and uncertain classifications do not',()=>{
  const reviews={scope:'store_page_all_reviews',total_reviews:1000,total_positive:900};
@@ -60,7 +73,7 @@ test('three-class chart excludes rule guesses and uncertain assignments',()=>{
 test('five display directions deduplicate products and retain pure reading',()=>{
  const basic=game(1,{classification:{engine:'model',primary:'基础玩法',other_core_status:'明确没有',mechanisms:[]}});
  const puzzle=game(2,{classification:{engine:'model',primary:'复合玩法',mechanisms:[m('解谜'),m('空间探索'),m('手机触发')]}});
- const groups=api.buildDirections([basic,puzzle]);assert.equal(groups.length,5);
+ const groups=api.buildDirections([basic,puzzle]);assert.equal(groups.filter(g=>g.name!==api.UNGROUPED_DIRECTION).length,5);assert.equal(groups.find(g=>g.name===api.UNGROUPED_DIRECTION).products.length,0);
  assert.equal(groups.find(g=>g.name==='阅读与选择').products.length,2);
  assert.equal(groups.find(g=>g.name==='探索与解谜').products.length,1);
  assert.equal(groups.find(g=>g.name==='养成与策略').products.length,0);
@@ -123,5 +136,69 @@ test('Steam summaries preserve actual positives, scope and source without needin
  const parsed=new URL(url),input=JSON.parse(parsed.searchParams.get('input_json'));assert.equal(parsed.hostname,'api.steampowered.com');assert.deepEqual(input.languages,['all']);assert.equal(input.purchase_type,1);assert.equal(input.review_type,0);assert.equal(input.cursor,'*');assert.equal(result.review_summary.total_positive,8);assert.equal(result.positive_pct,80);assert.equal(result.review_summary.source_url,url);
  const zero=reviews.parseReviewSummary({success:1,query_summary:{total_reviews:0,total_positive:0,total_negative:0}},url);assert.equal(zero.review_status,'no_user_reviews');assert.equal(zero.positive_pct,null);
  assert.throws(()=>reviews.parseReviewSummary({success:1,query_summary:{total_reviews:10,total_positive:9,total_negative:9}},url));
+});
+test('new mechanisms create direction rows without changing legacy mapping',()=>{
+ const fresh=game(1,{classification:{engine:'model',mechanisms:[m('地图标注推理',{directions:['探索与解谜'],prominence:'核心'})]}}),old=game(2);
+ const groups=api.buildDirections([fresh,old]),explore=groups.find(g=>g.name==='探索与解谜');
+ assert.equal(explore.rows.find(r=>r.name==='地图标注推理').products[0].appid,1);assert.equal(explore.rows.find(r=>r.name==='逻辑推理').products[0].appid,2);
+});
+test('unknown mechanisms and products without any direction remain visible',()=>{
+ const unknown=game(1,{classification:{engine:'model',mechanisms:[m('绘画交互',{directions:[],prominence:'核心'})]}}),empty=game(2,{classification:{engine:'new-unclassified',mechanisms:[]}}),mixed=game(3,{classification:{engine:'model',mechanisms:[m('空间探索'),m('其他机制')]}});
+ const groups=api.buildDirections([unknown,empty,mixed]),pending=groups.find(g=>g.name===api.UNGROUPED_DIRECTION),coverage=api.directionCoverage([unknown,empty,mixed]);
+ assert.deepEqual(pending.products.map(p=>p.appid).sort(),[1,2,3]);assert.equal(pending.rows.some(r=>r.name==='绘画交互'),true);assert.equal(pending.rows.some(r=>r.name==='其他机制'),true);assert.equal(coverage.noDirection.length,2);assert.equal(coverage.unmappedCore.length,1);assert.equal(api.productInDirection(empty,api.UNGROUPED_DIRECTION),true);
+});
+test('rules-only direction clues remain discoverable when candidate charts are hidden',()=>{
+ const p=game(1,{classification:{engine:'rules',mechanisms:[m('空间探索')]}});
+ assert.equal(api.buildDirections([p]).find(g=>g.name===api.UNGROUPED_DIRECTION).products[0].appid,1);assert.equal(api.directionCoverage([p]).noDirection.length,1);
+});
+test('direction suggestions do not leak between different games with the same mechanism name',()=>{
+ const a=game(1,{review_summary:{scope:'store_page_all_reviews',total_reviews:100,total_positive:90},classification:{engine:'model',mechanisms:[m('自由绘图',{directions:['探索与解谜']})]}}),b=game(2,{review_summary:{scope:'store_page_all_reviews',total_reviews:200,total_positive:190},classification:{engine:'model',mechanisms:[m('自由绘图',{directions:['模拟与经营']})]}});
+ const row=api.buildDirections([a,b]).find(g=>g.name==='探索与解谜').rows[0];assert.deepEqual(row.products.map(p=>p.appid),[1]);assert.deepEqual(api.selectCases(row,'store_page_all_reviews','探索与解谜').cases.map(c=>c.product.appid),[1]);assert.equal(api.productInDirection(b,'探索与解谜','自由绘图'),false);
+});
+test('explicit empty directions are not overridden by the legacy mapping',()=>{
+ assert.deepEqual(api.mechanismDirections(m('战斗',{directions:[]})),[]);assert.deepEqual(api.mechanismDirections(m('战斗')),['战斗与操作']);assert.deepEqual(api.mechanismDirections(m('新机制',{directions:['探索与解谜','探索与解谜','战斗与操作']})),['探索与解谜','战斗与操作']);
+});
+test('direction links preserve the full group and optional subclass, not just five representatives',()=>{
+ const input={direction:'探索与解谜',mechanism:'绘画/解谜',scope:'store_page_all_reviews',onlySupported:true,theme:'奇幻',year:'2025'};const hash=api.directionCatalogHash(input);assert.deepEqual(api.directionFilterFromHash(hash),input);assert.deepEqual(api.directionFilterFromHash('#insights'),{});
+ const items=Array.from({length:9},(_,i)=>game(i+1,{review_summary:{scope:'store_page_all_reviews',total_reviews:1000,total_positive:900-i},classification:{engine:'model',mechanisms:[m('地图标注推理',{directions:['探索与解谜']})]}}));
+ assert.equal(items.filter(p=>api.productInDirection(p,'探索与解谜')).length,9);assert.equal(api.selectRepresentatives(items,'store_page_all_reviews',undefined,'探索与解谜').cases.length,5);
+});
+test('case reasons describe product content and relevant operations instead of ranking data',()=>{
+ const p=game(1,{review_summary:{scope:'store_page_all_reviews',total_reviews:2000,total_positive:1800},classification:{engine:'model',summary:'在深夜咖啡馆倾听顾客故事',mechanisms:[m('饮品影响叙事',{prominence:'核心',operation:'选择原料调配饮品，改变顾客故事走向'}),m('空间探索',{prominence:'核心',operation:'寻找密室出口'})]}});
+ const item=api.selectCases(api.buildMechanisms([p]).find(r=>r.name==='职业操作'),'store_page_all_reviews','模拟与经营').cases[0];
+ assert.match(item.reason,/深夜咖啡馆/);assert.match(item.reason,/选择原料调配饮品/);assert.doesNotMatch(item.reason,/1800|1,800|好评数|总评价|降序|密室出口/);assert.match(item.basis,/未人工核验/);assert.equal(api.positiveReviews(item.product).count,1800);
+});
+test('whole-direction descriptions prioritize core operations and preserve auxiliary status',()=>{
+ const p=game(1,{review_summary:{scope:'store_page_all_reviews',total_reviews:100,total_positive:90},classification:{engine:'model',summary:'调查场景寻找真相',mechanisms:[m('信息检索',{prominence:'辅助',operation:'查阅补充词条'}),m('空间探索',{prominence:'核心',operation:'搜索场景中的线索'})]}});
+ const item=api.selectRepresentatives([p],'store_page_all_reviews',undefined,'探索与解谜').cases[0];
+ assert.ok(item.reason.indexOf('搜索场景中的线索')<item.reason.indexOf('查阅补充词条'));assert.match(item.reason,/辅助交互是信息检索/);
+});
+test('auxiliary mechanisms are not promoted to core by descriptive reasons',()=>{
+ const p=game(1,{classification:{engine:'model',primary:'基础玩法',summary:'阅读校园故事',mechanisms:[m('信息检索',{prominence:'辅助',operation:'查阅文化词条'})]}});
+ const reason=api.representativeReason(p,p.classification.mechanisms);assert.match(reason,/辅助交互/);assert.doesNotMatch(reason,/主要交互|独特|创新/);
+});
+test('basic reading reasons fall back to saved content without manufacturing operations',()=>{
+ const p=game(1,{classification:{engine:'model',primary:'基础玩法',summary:'阅读家庭与校园故事',classification_reason:'通过普通剧情选项影响关系与结局',mechanisms:[]}});
+ const reason=api.representativeReason(p,[]);assert.match(reason,/家庭与校园/);assert.match(reason,/影响关系与结局/);assert.doesNotMatch(reason,/好评|排名/);
+});
+test('missing descriptive material produces an explicit limitation rather than invented gameplay',()=>{
+ const p=game(1,{classification:{engine:'model',mechanisms:[{name:'绘画解谜',role:'信息推进'}]}});
+ assert.match(api.representativeReason(p,p.classification.mechanisms),/资料尚不足/);assert.doesNotMatch(api.representativeReason(p,p.classification.mechanisms),/画笔|解谜能力|改变结局/);
+});
+test('representative facets split composite names and keep story and world dimensions separate',()=>{
+ const p=game(1,{themes:[{name:'校园恋爱'},{name:'科幻悬疑'}],settings:[]});
+ assert.deepEqual(facetApi.semanticFacets(p,'themes'),['恋爱','悬疑']);assert.deepEqual(facetApi.semanticFacets(p,'settings'),['校园','科幻']);assert.equal(facetApi.hasFacet(p,'校园','settings'),true);assert.equal(facetApi.hasFacet(p,'科幻','themes'),false);
+});
+test('facet alias grouping counts products rather than duplicate labels and does not rewrite sources',()=>{
+ const ps=[game(1,{themes:[{name:'恋爱'},{name:'爱情'},{name:'校园恋爱'}]}),game(2,{themes:[{name:'浪漫'}]}),game(3,{themes:[{name:'romance'}]})];const before=JSON.stringify(ps);
+ const group=facetApi.buildFacetGroups(ps,'themes').find(g=>g.name==='恋爱');assert.equal(group.count,3);assert.equal(group.aliases.length,5);assert.equal(JSON.stringify(ps),before);
+});
+test('facet selectors are bounded and singleton details are retained only in raw text',()=>{
+ const ps=Array.from({length:4},(_,i)=>game(i+1,{themes:taxonomy.themes.map(g=>({name:g.terms[0]})),settings:taxonomy.settings.map(g=>({name:g.terms[0]}))}));ps[0].themes.push({name:'某作品专有地点与事件'});
+ const a=facetApi.buildFacetGroups(ps,'themes'),b=facetApi.buildFacetGroups(ps,'settings');assert.ok(a.length<=14);assert.ok(b.length<=14);assert.ok(facetApi.representativeFacets(ps[0],'themes',a).length<=3);assert.ok(facetApi.representativeFacets(ps[0],'settings',b).length<=3);assert.ok(facetApi.rawFacetNames(ps[0]).includes('某作品专有地点与事件'));assert.ok(!a.some(g=>g.name==='某作品专有地点与事件'));
+});
+test('facet filters and direction links carry theme and setting independently',()=>{
+ const filter={direction:'阅读与选择',theme:'恋爱',setting:'校园',scope:'store_page_all_reviews',onlySupported:true};const restored=api.directionFilterFromHash(api.directionCatalogHash(filter));assert.equal(restored.theme,'恋爱');assert.equal(restored.setting,'校园');assert.equal(restored.direction,filter.direction);
+ const p=game(1,{themes:[{name:'校园恋爱'}]});assert.equal(facetApi.hasFacet(p,restored.theme,'themes'),true);assert.equal(facetApi.hasFacet(p,restored.setting,'settings'),true);
 });
 console.log('PASS '+tests.length+' insight checks: '+tests.join('; '));
