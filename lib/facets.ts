@@ -27,8 +27,8 @@ export function buildFacetGroups(products:FacetProduct[],dimension:FacetDimensio
   return {name:group.name,count:members.size,appids:[...members.keys()],aliases:[...aliases].sort((a,b)=>a.localeCompare(b,'zh-CN'))};
  }).filter(group=>group.count>=minimumProducts).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name,'zh-CN')).slice(0,taxonomy.maximum_per_dimension);
 }
-export function representativeFacets(p:FacetProduct,dimension:FacetDimension,groups:FacetGroup[]):string[] {
- const ids=new Set(groups.filter(group=>group.appids.includes(p.appid)).map(group=>group.name));
+export function representativeFacets(p:FacetProduct,dimension:FacetDimension,groups:(Pick<FacetGroup,'name'>&Partial<Pick<FacetGroup,'appids'>>)[]):string[] {
+ const ids=new Set(groups.filter(group=>!group.appids||group.appids.includes(p.appid)).map(group=>group.name));
  return semanticFacets(p,dimension).filter(name=>ids.has(name)).sort((a,b)=>groups.findIndex(g=>g.name===a)-groups.findIndex(g=>g.name===b)).slice(0,3);
 }
 export function facetStatistics(products:FacetProduct[]) {

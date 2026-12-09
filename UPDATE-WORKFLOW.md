@@ -4,19 +4,19 @@ Site is public-readable; all catalog/media/collection mutations require the auth
 
 ## Data persistence
 
-The current catalog lives in R2 BUCKET at `atlas/catalog-v1.json`; the bundled seed is only a fallback. Image bytes are fetched from validated Steam CDN URLs and cached on demand under `media/`.
+The catalog uses the Sites D1 binding DB. R2 BUCKET retains the previous catalog at atlas/catalog-v1.json and continues caching image bytes under media/. Before the first write, the signed-in owner's existing import or Steam update action migrates the R2 catalog (or bundled seed) in batches. The prior catalog stays visible during migration.
 
-## Shared writer
+## Shared readers and writer
 
-- GET `/api/catalog`: current catalog, analysis snapshot, localized tags and image metadata.
-- POST `/api/catalog`: replace a validated exported dataset. A runner should provide `_expected_revision` equal to the `metadata.updated_at` it previously read; conflict yields409. Never send model credentials.
-- POST `/api/automation/refresh` with `{ "limit": 5 }`: discover up to5 new Steam games, fetch descriptions/ordered tags/cover/screenshots; persist them as unclassified; no model calls. Max10 per request.
-- The same endpoint with `{ "limit": 1, "dry_run": true }` checks source access without writes.
-- GET `/api/status`: read back counts, storage availability and last refresh.
+- GET /api/catalog?mode=page returns 24 products after applying filters and sorting to the combined live catalog. Pass nextCursor as cursor for the next page. A stale cursor receives 409.
+- GET /api/catalog?mode=detail&appid=ID returns one product. Use mode=overview for filter options, mode=insights for the selected insight, and mode=export to download the complete catalog.
+- The owner uploads atlas_payload.json or the local products.json array through the existing import control. The browser streams the file into requests of at most 24 products and 4 MB. The bulk endpoint checks all batches before publishing a single revision. It merges by AppID, preserving other online products and applying the existing classification, source and review quality rules. Files may contain up to 30,000 products.
+- POST /api/automation/refresh with {"limit":5} discovers up to five games from Steam without calling a model. Dry-run still checks source access without writing.
+- GET /api/status reads the live product count and revision. Verify the count and sample AppIDs after publishing.
 
-Browser writes require the signed-in owner session. A legacy Sites bypass token alone does not identify the owner and cannot authorize writes. Local HY defaults to exporting a JSON file for manual owner import; it does not push automatically.
+An interrupted or rejected upload leaves the live revision readable. Browser writes require the signed-in owner session. Local HY continues exporting JSON for owner import and never sends model credentials to the site.
 
-After writing, verify counts and relevant IDs with GET/catalog or GET/status. Preserve prior manual/model annotations. New source records are unclassified. Tag clusters retain their prior dated snapshot and are marked stale until recomputed; do not invent new clustering results.
+For local validation, build the Worker, apply drizzle/0000_catalog.sql to the local DB binding, and start the Worker with the same local persistence directory. Run the SQLite-backed scale smoke test with node --experimental-vm-modules scripts/test-catalog-scale.mjs.
 
 ## Internal HY
 

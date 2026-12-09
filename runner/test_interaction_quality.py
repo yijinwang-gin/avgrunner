@@ -85,4 +85,77 @@ class InteractionQualityChecks(unittest.TestCase):
             with patch.object(jobs.urllib.request,'urlopen',side_effect=AssertionError('No API call')):report=jobs._run_jobs([job],[r],profile,'cheap',None,'fixture-key')
             self.assertEqual(report['failed'],1);kept=jobs.model_results()['1'];self.assertEqual(kept['validation'],'passed');self.assertEqual(kept['output'],old['output']);self.assertTrue(kept['needs_review']);self.assertEqual(kept['review_attempt']['status'],'failed')
 
+    def decisive_record(self):
+        return {**self.record(),'_require_interaction_facts':True,'_require_quality_review':True,'_decisive_classification':True,'_quality_review_mode':'self_check'}
+    def final_job(self,r,profile,key='final1'):
+        body=jobs.make_body([r],profile)
+        return {'custom_id':key,'workflow_stage':'final','classification_policy':'semantic','prompt_version':jobs.PROMPT_VERSION,'appids':[r['appid']],'body':body,'estimate':jobs.estimate(body,profile),'sources':{str(r['appid']):r['source_hash']}}
+    def test_semantic_basic_does_not_require_proof_other_gameplay_absent(self):
+        for role in ('reading','regular_choice'):
+            p=self.product(True);p.update(primary='基础玩法',classification_reason='阅读和常规选择推进故事',interaction_facts=self.facts('unknown','unknown','unknown'))
+            p['mechanisms'][0].update(name='阅读推进' if role=='reading' else '剧情选择',structure_role=role)
+            valid,errors,_=parse_response(self.response(p),[self.decisive_record()])
+            self.assertFalse(errors);self.assertEqual(valid[1]['primary'],'基础玩法');self.assertFalse(valid[1]['uncertain'])
+    def test_semantic_replacement_accepts_unknown_nonessential_facts(self):
+        p=self.product(True);p['interaction_facts']=self.facts('unknown','yes','unknown')
+        valid,errors,_=parse_response(self.response(p),[self.decisive_record()])
+        self.assertFalse(errors);self.assertEqual(valid[1]['primary'],'替代玩法');self.assertFalse(valid[1]['uncertain'])
+    def test_unknown_without_main_operation_is_not_defaulted_to_basic(self):
+        p=self.product(True);p.update(primary='基础玩法',interaction_facts=self.facts('unknown','unknown','unknown'),mechanisms=[])
+        valid,errors,_=parse_response(self.response(p),[self.decisive_record()])
+        self.assertFalse(errors);self.assertEqual(valid[1]['primary'],'待判断')
+    def test_core_reading_remains_legal_and_legacy_support_is_corrected(self):
+        p=self.product(True);p['mechanisms'].append({'name':'线性阅读','operation':'阅读故事','role':'信息推进','prominence':'核心','structure_role':'support','basis':'Input describes visual novel reading.'})
+        valid,errors,_=parse_response(self.response(p),[self.decisive_record()])
+        self.assertFalse(errors);self.assertFalse(valid[1]['uncertain']);self.assertEqual(valid[1]['mechanisms'][1]['structure_role'],'reading');self.assertEqual(valid[1]['mechanisms'][1]['prominence'],'核心')
+    def test_single_final_self_check_cache_and_offline_recovery(self):
+        r=self.record();profile={'model':'fixture','endpoint':'https://example.invalid'};job=self.final_job(r,profile)
+        with tempfile.TemporaryDirectory() as t,patch.object(jobs,'ROOT',pathlib.Path(t)):
+            root=pathlib.Path(t);(root/'model_cache').mkdir();(root/'model_cache/final1.json').write_text(json.dumps(self.response(self.product(True))),encoding='utf-8')
+            (root/'products.json').write_text(json.dumps([r]),encoding='utf-8');(root/'jobs_cheap.jsonl').write_text(json.dumps(job)+'\n',encoding='utf-8')
+            with patch.object(jobs.urllib.request,'urlopen',side_effect=AssertionError('No API call')):report=jobs._run_jobs([job],[r],profile,'cheap',None,'fixture-key')
+            self.assertEqual(report['successful'],1);self.assertEqual(report['self_check_batches'],1);self.assertEqual(report['review_batches'],0)
+            out=jobs.model_results()['1'];self.assertEqual(out['workflow_stage'],'final');self.assertEqual(out['output']['quality_checks']['review_mode'],'self_check')
+            (root/'model_results.json').unlink();recovered=recover(root);self.assertEqual(recovered['valid_results_total'],1);self.assertFalse(jobs.model_results()['1']['needs_review'])
+    def test_final_without_self_check_cannot_be_recovered(self):
+        r=self.record();profile={'model':'fixture'};job=self.final_job(r,profile)
+        with tempfile.TemporaryDirectory() as t:
+            root=pathlib.Path(t);(root/'model_cache').mkdir();(root/'model_cache/final1.json').write_text(json.dumps(self.response(self.product(False))),encoding='utf-8')
+            (root/'products.json').write_text(json.dumps([r]),encoding='utf-8');(root/'jobs_cheap.jsonl').write_text(json.dumps(job)+'\n',encoding='utf-8')
+            report=recover(root);self.assertEqual(report['valid_results_total'],0);self.assertEqual(report['failed'],1)
+    def test_only_conflicting_final_products_receive_independent_review(self):
+        r=self.record();other={**r,'appid':2};profile={'model':'fixture','endpoint':'https://example.invalid'};job=self.final_job(r,profile);job['appids']=[1,2];job['body']=jobs.make_body([r,other],profile)
+        bad=self.product(True);bad['primary']='基础玩法';good=self.product(True);good['appid']=2
+        response={'choices':[{'finish_reason':'stop','message':{'content':json.dumps({'products':[bad,good]})}}],'usage':{'prompt_tokens':10,'completion_tokens':20}}
+        with tempfile.TemporaryDirectory() as t,patch.object(jobs,'ROOT',pathlib.Path(t)):
+            root=pathlib.Path(t);(root/'model_cache').mkdir();(root/'model_cache/final1.json').write_text(json.dumps(response),encoding='utf-8')
+            def respond(req,**kwargs):
+                supplied=json.loads(json.loads(req.data)['messages'][1]['content']);self.assertEqual([x['appid'] for x in supplied],[1])
+                self.assertNotIn('1',jobs.model_results());self.assertIn('2',jobs.model_results())
+                class Resp:
+                    def __enter__(self):return self
+                    def __exit__(self,*args):pass
+                    def read(inner):return json.dumps(self.response(self.product(True))).encode()
+                return Resp()
+            with patch.object(jobs.urllib.request,'urlopen',side_effect=respond) as api:report=jobs._run_jobs([job],[r,other],profile,'cheap',None,'fixture-key')
+            self.assertEqual(api.call_count,1);self.assertEqual(report['successful'],2);self.assertEqual(report['review_batches'],1);self.assertEqual(jobs.model_results()['1']['workflow_stage'],'review');self.assertEqual(jobs.model_results()['2']['workflow_stage'],'final')
+            (root/'products.json').write_text(json.dumps([r,other]),encoding='utf-8');(root/'jobs_cheap.jsonl').write_text(json.dumps(job)+'\n',encoding='utf-8');(root/'model_results.json').unlink()
+            recovered=recover(root);self.assertEqual(recovered['successful'],2);self.assertEqual(jobs.model_results()['1']['workflow_stage'],'review');self.assertEqual(jobs.model_results()['1']['output']['primary'],'替代玩法')
+            review_manifest=next((root/'job_history').glob('*quality_review.jsonl'));review_job=json.loads(review_manifest.read_text(encoding='utf-8'));cache=root/'model_cache'/(review_job['custom_id']+'.json');raw=cache.read_bytes();cache.unlink();(root/'model_results.json').unlink()
+            recover(root);self.assertEqual(jobs.model_results()['1']['workflow_stage'],'final')
+            cache.write_bytes(raw);recover(root);self.assertEqual(jobs.model_results()['1']['workflow_stage'],'review');self.assertEqual(jobs.model_results()['1']['output']['primary'],'替代玩法')
+    def test_positive_conflict_still_reviews_when_other_facts_unknown(self):
+        p=self.product(True);p.update(primary='基础玩法',interaction_facts=self.facts('unknown','yes','unknown'))
+        valid,errors,_=parse_response(self.response(p),[self.decisive_record()])
+        self.assertFalse(errors);self.assertTrue(any(x.startswith('STRUCTURE_FACT_CONFLICT') for x in valid[1]['quality_checks']['consistency_issues']))
+    def test_open_choice_name_cannot_conflict_with_negative_choice_fact(self):
+        p=self.product(True);p.update(primary='基础玩法',interaction_facts=self.facts('no','unknown','unknown'));p['mechanisms'][0].update(name='分支选择',structure_role='regular_choice')
+        valid,errors,_=parse_response(self.response(p),[self.decisive_record()])
+        self.assertFalse(errors);self.assertEqual(valid[1]['primary'],'待判断');self.assertTrue(any(x.startswith('CHOICE_MECHANISM_CONFLICT') for x in valid[1]['quality_checks']['consistency_issues']))
+    def test_final_timeout_cannot_publish_new_result(self):
+        r=self.record();profile={'model':'fixture','endpoint':'https://example.invalid'};job=self.final_job(r,profile)
+        with tempfile.TemporaryDirectory() as t,patch.object(jobs,'ROOT',pathlib.Path(t)):
+            with patch.object(jobs.urllib.request,'urlopen',side_effect=TimeoutError()):report=jobs._run_jobs([job],[r],profile,'cheap',None,'fixture-key')
+            self.assertFalse(jobs.model_results());self.assertIn('REQUEST_STOP',report['stopped'])
+
 if __name__=='__main__':unittest.main()

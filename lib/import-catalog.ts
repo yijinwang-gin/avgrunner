@@ -33,14 +33,33 @@ export function mergeImport(current:Dataset,incoming:Dataset) {
   }
   map.set(p.appid,merged);
  }
- const products=[...map.values()],counts:Record<string,number>={},statuses:Record<string,number>={},mechanisms:Record<string,number>={};
- for(const p of products){const c=p.classification||{};counts[c.primary||'待判断']=(counts[c.primary||'待判断']||0)+1;statuses[c.status||'待标注']=(statuses[c.status||'待标注']||0)+1;
-  for(const name of new Set<string>((c.mechanisms||[]).map((m:any)=>m.name)))mechanisms[name]=(mechanisms[name]||0)+1;
- }
+ const products=[...map.values()],analysis=catalogAnalysis(incoming.analysis);
+ for(const p of products)analysis.add(p);
  const incomingIds=new Set(incoming.products.map(p=>p.appid));
  const retained=current.products.filter(p=>!incomingIds.has(p.appid)).length;
- const data:Dataset={products,analysis:{...incoming.analysis,n:products.length,released_count:products.filter(p=>!p.coming_soon).length,upcoming_count:products.filter(p=>p.coming_soon).length,primary_counts:counts,status_counts:statuses,mechanism_candidate_counts:mechanisms,model_valid_products:products.filter(p=>p.classification?.engine==='model').length,model_failed_products:products.filter(p=>p.classification_attempt?.status==='failed').length},clusters:incoming.clusters||current.clusters,tag_translations:{...current.tag_translations,...incoming.tag_translations},metadata:{...current.metadata,...incoming.metadata,products:products.length,covers:products.filter(p=>p.images?.cover).length,screenshots:products.reduce((n,p)=>n+(p.images?.screenshots?.length||0),0),clusters_stale:retained>0||sourceConflicts>0||preservedClassifications>0||!!incoming.metadata?.clusters_stale}};
+ const data:Dataset={products,analysis:analysis.snapshot(),clusters:incoming.clusters||current.clusters,tag_translations:{...current.tag_translations,...incoming.tag_translations},metadata:{...current.metadata,...incoming.metadata,products:products.length,covers:products.filter(p=>p.images?.cover).length,screenshots:products.reduce((n,p)=>n+(p.images?.screenshots?.length||0),0),clusters_stale:retained>0||sourceConflicts>0||preservedClassifications>0||!!incoming.metadata?.clusters_stale}};
  const summary={added,classification_updated:classificationUpdated,preserved_products:retained,preserved_classifications:preservedClassifications,source_conflicts:sourceConflicts,model_valid_in_file:quality.valid,model_failed_in_file:quality.failed,model_valid_total:data.analysis.model_valid_products};
  data.metadata.last_import=summary;data.metadata.model_valid_products=data.analysis.model_valid_products;data.metadata.model_failed_products=data.analysis.model_failed_products;
  return {data,summary};
+}
+
+export function catalogAnalysis(previous:Record<string,unknown>={}) {
+ const primary:Record<string,number>={},status:Record<string,number>={},mechanisms:Record<string,number>={};
+ let n=0,upcoming=0,models=0,failed=0;
+ return {
+  add(p:any){
+   n++;
+   if(p.coming_soon)upcoming++;
+   if(p.classification?.engine==='model')models++;
+   if(p.classification_attempt?.status==='failed')failed++;
+   const c=p.classification||{},name=c.primary||'待判断',label=c.status||'待标注';
+   primary[name]=(primary[name]||0)+1;
+   status[label]=(status[label]||0)+1;
+   for(const key of new Set<string>((c.mechanisms||[]).map((m:any)=>m.name)))mechanisms[key]=(mechanisms[key]||0)+1;
+  },
+  snapshot(){
+   return {...previous,n,released_count:n-upcoming,upcoming_count:upcoming,primary_counts:primary,status_counts:status,
+    mechanism_candidate_counts:mechanisms,model_valid_products:models,model_failed_products:failed};
+  },
+ };
 }

@@ -28,6 +28,12 @@ test('model interpretation counts as unverified annotation rather than a verifie
  const invented=game(1,{classification:{engine:'model',mechanisms:[m('证据辩论',{quote:'Imaginary feature.'})]}});
  assert.equal(api.hasSupportedMechanism(invented),true);assert.equal(api.evidenceFor(invented,invented.classification.mechanisms[0]).quote,'');assert.match(api.evidenceFor(invented,invented.classification.mechanisms[0]).label,/未人工核验/);
 });
+test('self-check and independent review labels stay distinct',()=>{
+ const p=game(1);p.classification.quality_checks={review_completed:true,review_mode:'self_check'};
+ assert.match(api.evidenceFor(p,p.classification.mechanisms[0]).label,/模型自检/);
+ p.classification.quality_checks.review_mode='independent';
+ assert.match(api.evidenceFor(p,p.classification.mechanisms[0]).label,/二次复核/);
+});
 test('duplicate mechanisms and themes count a product once',()=>{
  const p=game(1,{themes:[{name:'悬疑'}],settings:[{name:'悬疑'}],classification:{engine:'model',mechanisms:[m('证据辩论',{quote:'missing'}),m(),m()]}});
  const rows=api.buildMechanisms([p]);assert.equal(rows[0].products.length,1);assert.equal(rows[0].themes[0].count,1);assert.equal(rows[0].years[0].count,1);

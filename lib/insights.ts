@@ -43,7 +43,7 @@ export function evidenceFor(p:any,m:any):{supported:boolean;label:string;quote:s
  const c=p.classification||{},quote=typeof m.quote==='string'?m.quote.trim():'';
  const source=[p.short_description,p.about_the_game,p.supplemental?.text].filter(x=>typeof x==='string').join('\n');
  const explanation=m.operation||c.classification_reason||c.summary||'';
- if(c.engine==='model')return {supported:!!classificationInput(p).trim(),label:c.uncertain?'模型分类，待复核':c.quality_checks?.review_completed?'模型二次复核，未人工核验':'模型分类，未人工核验',quote:'',explanation};
+ if(c.engine==='model')return {supported:!!classificationInput(p).trim(),label:c.uncertain?'模型分类，待复核':c.quality_checks?.review_completed?(c.quality_checks.review_mode==='self_check'?'模型自检，未人工核验':'模型二次复核，未人工核验'):'模型分类，未人工核验',quote:'',explanation};
  const exists=containsEvidence(source,quote);
  if(exists&&c.engine==='supplemental_manual')return {supported:true,label:'补充资料初分',quote,explanation};
  if(exists&&c.engine==='inherited_manual'&&containsEvidence(String(c.manual_evidence||'').toLowerCase(),quote.toLowerCase()))return {supported:true,label:'人工初分依据',quote,explanation};

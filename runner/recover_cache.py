@@ -55,8 +55,11 @@ def recover(root):
                 for item in batch:
                     if item['appid'] in products:
                         current=products[item['appid']];item['source_hash']=current.get('source_hash');item['_input_sources']=job.get('input_sources',{}).get(str(item['appid']),input_sources(current))
-                if job.get('workflow_stage')=='review':
-                    for item in batch:item['_require_interaction_facts']=True;item['_require_quality_review']=True
+                if job.get('workflow_stage') in ('review','final'):
+                    for item in batch:
+                        item['_require_interaction_facts']=True;item['_require_quality_review']=True
+                        item['_decisive_classification']=job.get('classification_policy')=='semantic'
+                        item['_quality_review_mode']='self_check' if job['workflow_stage']=='final' else 'independent'
                 raw=read(cp);valid,errors,warning=parse_response(raw,batch,ALLOWED)
                 for x in supplied:
                     current=products.get(x['appid'])
@@ -68,9 +71,12 @@ def recover(root):
             for aid in job.get('appids',[]):
                 old=outputs.get(str(aid),{});d=products.get(aid)
                 if not d:continue
+                if job.get('workflow_stage')=='final' and old.get('workflow_stage')=='review' and old.get('draft_job')==key and old.get('validation')=='passed':
+                    valid.pop(aid,None);continue
                 # Revalidate an existing result from its own raw response, not another job.
                 original=original_outputs.get(str(aid),{})
-                if original.get('validation')=='passed' and original.get('source_hash')==d.get('source_hash'):
+                upgrades_final=job.get('workflow_stage')=='review' and job.get('draft_job')==original.get('job') and original.get('workflow_stage')=='final'
+                if original.get('validation')=='passed' and original.get('source_hash')==d.get('source_hash') and not upgrades_final:
                     if original.get('validated_with_prompt')==PROMPT_VERSION:continue
                     if original.get('job') and original['job']!=key:continue
                 base={'engine':'model','model':job.get('body',{}).get('model','unknown'),'tier':'cheap','source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',old.get('prompt_version','legacy-cache')),'validated_with_prompt':PROMPT_VERSION,'response_info':info,'job':key,'workflow_stage':job.get('workflow_stage','legacy'),'draft_job':job.get('draft_job'),'recovered_from_cache':True}

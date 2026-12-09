@@ -13,11 +13,24 @@ const BUCKET={
  async head(key){const o=files.get(key);return o?{customMetadata:o.customMetadata,etag:o.etag}:null;}
 };
 const seed={products:[{appid:1,name:'Test game',tags:[],images:{cover:'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1/header.jpg',screenshots:[]}}],analysis:{},clusters:{clusters:[]},tag_translations:{},metadata:{}};
-const context=vm.createContext({Response,Request,URL,AbortSignal,structuredClone,TextEncoder,TextDecoder,Uint8Array,crypto:webcrypto,console,fetch:async()=>{originCalls++;return new Response(new Uint8Array([255,216,255,217]),{headers:{'content-type':'image/jpeg'}});}});
+const context=vm.createContext({Response,Request,URL,URLSearchParams,AbortSignal,structuredClone,TextEncoder,TextDecoder,Uint8Array,crypto:webcrypto,console,fetch:async()=>{originCalls++;return new Response(new Uint8Array([255,216,255,217]),{headers:{'content-type':'image/jpeg'}});}});
 const cf=new vm.SyntheticModule(['env'],function(){this.setExport('env',{BUCKET,ATLAS_OWNER_USER_ID:'test-owner'});},{context});
-const json=new vm.SyntheticModule(['default'],function(){this.setExport('default',seed);},{context});
 const modules=new Map();
-async function load(file){file=path.resolve(file);if(modules.has(file))return modules.get(file);const source=await fs.readFile(file,'utf8');const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;const mod=new vm.SourceTextModule(code,{context,identifier:file});modules.set(file,mod);await mod.link((specifier,referencing)=>specifier==='cloudflare:workers'?cf:specifier.endsWith('.json')?json:load(path.resolve(path.dirname(referencing.identifier),specifier+'.ts')));return mod;}
+function getModule(file){
+ file=path.resolve(file);
+ if(!modules.has(file))modules.set(file,(async()=>{
+  const source=await fs.readFile(file,'utf8');
+  if(file.endsWith('.json'))return new vm.SyntheticModule(['default'],function(){this.setExport('default',file.endsWith('seed.json')?seed:JSON.parse(source));},{context,identifier:file});
+  const code=ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
+  return new vm.SourceTextModule(code,{context,identifier:file});
+ })());
+ return modules.get(file);
+}
+async function load(file){
+ const mod=await getModule(file);
+ await mod.link((specifier,referencing)=>specifier==='cloudflare:workers'?cf:getModule(path.resolve(path.dirname(referencing.identifier),specifier+(specifier.endsWith('.json')?'':'.ts'))));
+ return mod;
+}
 const catalog=await load('app/api/catalog/route.ts');await catalog.evaluate();
 const anonymous=await catalog.namespace.POST(new Request('https://site/api/catalog',{method:'POST',body:JSON.stringify(seed)}));assert.equal(anonymous.status,403);assert.equal(puts,0,'Anonymous write must be denied before storage');
 let res=await catalog.namespace.GET();assert.equal((await res.json()).products.length,1);

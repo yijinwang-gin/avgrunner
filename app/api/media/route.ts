@@ -1,8 +1,9 @@
-import {readCatalog,bucket} from '../../../lib/catalog';
+import {bucket} from '../../../lib/catalog';
+import {readProduct} from '../../../lib/catalog-index';
 export const dynamic='force-dynamic';
 export async function GET(request:Request){
  const q=new URL(request.url).searchParams;const id=Number(q.get('id'));const kind=q.get('kind')||'cover';const index=Math.max(0,Number(q.get('index'))||0);
- const d=(await readCatalog()).products.find(p=>p.appid===id);if(!d)return new Response('not found',{status:404});
+ const d=await readProduct(id,true);if(!d)return new Response('not found',{status:404});
  const image=kind==='full'?d.images?.screenshots?.[index]?.full:kind==='thumb'?d.images?.screenshots?.[index]?.thumbnail:d.images?.cover;
  if(!image)return new Response('not found',{status:404});
  const url=new URL(image);if(url.protocol!=='https:'||!url.hostname.endsWith('.steamstatic.com'))return new Response('unsupported source',{status:400});
