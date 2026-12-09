@@ -1,4 +1,4 @@
-"""Local run: token-bounded HY → analysis → media/Chinese → manual owner import."""
+"""Local run: HY → analysis → media/Chinese → manual owner import; optional budgets."""
 import argparse,hashlib,json,os,pathlib,subprocess,sys,time
 ROOT=pathlib.Path(__file__).resolve().parent
 SITE='https://avg-product-atlas.glowinghinny10.chatgpt.site'
@@ -10,8 +10,14 @@ def credential(env_name,account):
     except Exception:return None
 def run(script,*args,env=None):subprocess.run([sys.executable,str(ROOT/script),*args],cwd=ROOT,env=env,check=True)
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--limit',type=int,default=20);ap.add_argument('--max-total-tokens',type=int,default=2_000_000);ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--no-sync',action='store_true');ap.add_argument('--recover-only',action='store_true');ap.add_argument('--retry-failed',action='store_true');ap.add_argument('--group-size',type=int,default=3);ap.add_argument('--include-calibration',action='store_true');ap.add_argument('--refresh-classification',action='store_true');ap.add_argument('--smoke-test',action='store_true',help='Single-product explicit retry, at most one request; preserves prior ledger');a=ap.parse_args()
-    if a.limit<1 or a.max_total_tokens<1:ap.error('limit and token cap must be positive')
+    ap=argparse.ArgumentParser();ap.add_argument('--limit',type=int,default=20);ap.add_argument('--max-total-tokens',type=int,help='Optional cumulative reservation cap; omitted means unlimited');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--no-sync',action='store_true');ap.add_argument('--recover-only',action='store_true');ap.add_argument('--retry-failed',action='store_true');ap.add_argument('--group-size',type=int,default=3);ap.add_argument('--include-calibration',action='store_true');ap.add_argument('--refresh-classification',action='store_true');ap.add_argument('--smoke-test',action='store_true',help='Single-product explicit retry, at most one request; preserves prior ledger')
+    ap.add_argument('--continue-on-server-error',action='store_true',help='Defer HTTP 5xx batches and retry them on a later run; preserve all reservations')
+    ap.add_argument('--retry-unresolved-job',help='Authorize retry of one outstanding job; preserve its existing reservation')
+    a=ap.parse_args()
+    if (a.continue_on_server_error or a.retry_unresolved_job) and (a.recover_only or a.prepare_only or a.smoke_test):
+        ap.error('Server error continuation requires a normal online run')
+    if a.limit<1 or (a.max_total_tokens is not None and a.max_total_tokens<1):ap.error('limit and explicit token cap must be positive')
+    if (ROOT/'model_run.lock').exists():raise SystemExit('已有任务正在运行；请等任务结束后再启动，不要并行更新运行文件。')
     D=json.loads((ROOT/'products.json').read_text(encoding='utf-8-sig'))
     supplemental_path=ROOT/'supplemental_sources.json'
     supplemental=json.loads(supplemental_path.read_text(encoding='utf-8-sig')) if supplemental_path.exists() else {}
@@ -40,11 +46,14 @@ def main():
         token=credential('HY_API_KEY','hy-token')
         if not token:raise SystemExit('未配置HY凭证。请先运行 setup_runner.py；或使用 --recover-only 离线诊断已有缓存。')
         localenv=dict(os.environ);localenv['HY_API_KEY']=token
-        args=[sys.executable,str(ROOT/'model_jobs.py'),'run','--limit',str(a.limit),'--max-total-tokens',str(a.max_total_tokens),'--group-size',str(a.group_size)]
+        args=[sys.executable,str(ROOT/'model_jobs.py'),'run','--limit',str(a.limit),'--group-size',str(a.group_size)]
+        if a.max_total_tokens is not None:args.extend(['--max-total-tokens',str(a.max_total_tokens)])
         if a.retry_failed:args.append('--retry-failed')
         if a.include_calibration:args.append('--include-calibration')
         if a.refresh_classification:args.append('--refresh-classification')
         if a.smoke_test:args.append('--smoke-test')
+        if a.continue_on_server_error:args.append('--continue-on-server-error')
+        if a.retry_unresolved_job:args.extend(['--retry-unresolved-job',a.retry_unresolved_job])
         result=subprocess.run(args,cwd=ROOT,env=localenv)
         if result.returncode not in (0,2):raise SystemExit(result.returncode)
         model_failed=result.returncode==2
@@ -65,6 +74,8 @@ def main():
         report_path=ROOT/'run_report.json'
         report=json.loads(report_path.read_text(encoding='utf-8-sig')) if not a.recover_only and report_path.exists() else {}
         if a.recover_only:print(f'离线恢复完成：有效{valid}款，仍有{failed}款无法恢复；本次没有调用模型。',flush=True)
+        elif report.get('deferred_batches') and not report.get('stopped'):
+            print(f"本轮已执行至末批，尚有{report['unprocessed']}款因接口5xx待续跑，另有{report['failed']}款校验失败。",flush=True)
         elif report.get('status')=='completed_with_failures':print(f"本轮已全部处理，但有{report.get('failed',0)}款校验失败；有效结果已保存，失败项另行复核。",flush=True)
         else:print(f"本轮中途停止，尚有{report.get('unprocessed','未知')}款未处理；有效结果已保存，详见报告。",flush=True)
         raise SystemExit(2)

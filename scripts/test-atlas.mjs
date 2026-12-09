@@ -13,7 +13,7 @@ const BUCKET={
  async head(key){const o=files.get(key);return o?{customMetadata:o.customMetadata,etag:o.etag}:null;}
 };
 const seed={products:[{appid:1,name:'Test game',tags:[],images:{cover:'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1/header.jpg',screenshots:[]}}],analysis:{},clusters:{clusters:[]},tag_translations:{},metadata:{}};
-const context=vm.createContext({Response,Request,URL,AbortSignal,TextEncoder,TextDecoder,Uint8Array,crypto:webcrypto,console,fetch:async()=>{originCalls++;return new Response(new Uint8Array([255,216,255,217]),{headers:{'content-type':'image/jpeg'}});}});
+const context=vm.createContext({Response,Request,URL,AbortSignal,structuredClone,TextEncoder,TextDecoder,Uint8Array,crypto:webcrypto,console,fetch:async()=>{originCalls++;return new Response(new Uint8Array([255,216,255,217]),{headers:{'content-type':'image/jpeg'}});}});
 const cf=new vm.SyntheticModule(['env'],function(){this.setExport('env',{BUCKET,ATLAS_OWNER_USER_ID:'test-owner'});},{context});
 const json=new vm.SyntheticModule(['default'],function(){this.setExport('default',seed);},{context});
 const modules=new Map();
@@ -41,7 +41,22 @@ res=await media.namespace.GET(ownerRequest('https://site/api/media?id=1'));asser
 res=await media.namespace.GET(ownerRequest('https://site/api/media?id=1'));assert.equal(res.status,200);assert.equal(originCalls,1,'Cached media must not refetch');
 const evil=structuredClone(seed);evil.products[0].images.cover='https://example.invalid/private';await catalog.namespace.POST(ownerRequest('https://site/api/catalog',{method:'POST',body:JSON.stringify(evil)}));res=await media.namespace.GET(ownerRequest('https://site/api/media?id=1'));assert.equal(res.status,400);assert.equal(originCalls,1,'Unapproved media host must not be fetched');
 const refresh=await load('app/api/automation/refresh/route.ts');await refresh.evaluate();context.fetch=async()=>Response.json({results_html:'<a data-ds-appid="22">New game</a>'});const before=puts;res=await refresh.namespace.POST(ownerRequest('https://site/api/automation/refresh',{method:'POST',body:JSON.stringify({dry_run:true,limit:1})}));assert.equal(res.status,200);const dry=await res.json();assert.equal(dry.writes,0);assert.equal(dry.model_calls,0);assert.equal(puts,before,'Source dry-run must not write');
-console.log('PASS: owner-only writes, zero-valid rejection, merge preservation, no classification downgrade, source conflict, catalog write/readback, stale revision rejection, duplicate rejection, media cache, media host restriction, and source dry-run.');
+let nextID=22,failReviews=false;const reviewRequests=[];
+context.fetch=async url=>{
+ const u=String(url);
+ if(u.includes('/search/results/'))return Response.json({results_html:`<a data-ds-appid="${nextID}">New game</a>`});
+ if(u.includes('/tagdata/'))return Response.json([{tagid:3799,name:'视觉小说'}]);
+ if(u.includes('/api/appdetails'))return Response.json({[nextID]:{success:true,data:{type:'game',name:'Fixture '+nextID,short_description:'Read.',about_the_game:'Read and choose.',release_date:{date:'Jan 1, 2020',coming_soon:false},is_free:false,screenshots:[]}}});
+ if(u.includes('/IUserReviewsService/GetAppReviews/v1/')){reviewRequests.push(u);return failReviews?new Response('',{status:503}):Response.json({response:{query_summary:{total_reviews:100,total_positive:88,total_negative:12}}});}
+ if(u.includes('/app/'))return new Response(`InitAppTagModal(${nextID}, [{"tagid":3799,"name":"Visual Novel"}], []);`);
+ throw new Error('Unexpected fixture request: '+u);
+};
+res=await refresh.namespace.POST(new Request('https://site/api/automation/refresh',{method:'POST',body:'{}'}));assert.equal(res.status,403);
+res=await refresh.namespace.POST(ownerRequest('https://site/api/automation/refresh',{method:'POST',body:'{"limit":1}'}));assert.equal(res.status,200);const collected=await res.json();assert.equal(collected.added,1);assert.equal(collected.readback_verified,true);assert.equal(collected.model_calls,0);
+live=await (await catalog.namespace.GET()).json();const newGame=live.products.find(p=>p.appid===22);assert.equal(newGame.review_summary.total_positive,88);assert.equal(newGame.review_summary.scope,'store_page_all_reviews');assert.equal(newGame.positive_pct,88);assert.equal(newGame.year,2020);assert.deepEqual(JSON.parse(new URL(reviewRequests[0]).searchParams.get('input_json')).languages,['all']);
+nextID=23;failReviews=true;res=await refresh.namespace.POST(ownerRequest('https://site/api/automation/refresh',{method:'POST',body:'{"limit":1}'}));assert.equal(res.status,200);const partial=await res.json();assert.equal(partial.added,1);assert.equal(partial.failures[0].stage,'reviews');live=await (await catalog.namespace.GET()).json();assert.equal(live.products.find(p=>p.appid===23).review_status,'fetch_failed');assert.equal(live.products.find(p=>p.appid===23).review_summary,undefined);
+nextID=24;failReviews=false;forceConflict=true;res=await refresh.namespace.POST(ownerRequest('https://site/api/automation/refresh',{method:'POST',body:'{"limit":1}'}));assert.equal(res.status,409);live=await (await catalog.namespace.GET()).json();assert.equal(live.products.some(p=>p.appid===24),false,'Failed conditional refresh must not mutate the cached catalogue');
+console.log('PASS: owner-only writes, import preservation, source conflicts, media cache, dry-run, real positive summary ingestion, partial review failures, and conditional refresh without shared-cache mutation.');
 
 if(process.env.ATLAS_TEST_EXPORT){
  const exported=JSON.parse(await fs.readFile(process.env.ATLAS_TEST_EXPORT,'utf8'));

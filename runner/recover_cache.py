@@ -73,7 +73,7 @@ def recover(root):
                     p=valid[aid];outputs[str(aid)]={**base,'validation':'passed','output':p,'needs_review':bool(warning) or p['uncertain'] or p['primary']=='待判断','warning':warning}
                 elif aid in errors and old.get('validation')!='passed':outputs[str(aid)]={**base,'validation':'failed','needs_review':True,'error':errors[aid]}
             report['cached_batches']+=1;report['successful']+=len(valid);report['failed']+=len(errors)
-            report['diagnostics'].append({'job':key,'appids':job.get('appids',[]),**info,'successful':len(valid),'failed':len(errors),'errors':{str(k):v for k,v in errors.items()}})
+            report['diagnostics'].append({'job':key,'appids':job.get('appids',[]),**info,'warning':warning,'successful':len(valid),'failed':len(errors),'errors':{str(k):v for k,v in errors.items()}})
     report['finish_reasons']=dict(reasons)
     report['valid_results_total']=sum(m.get('validation')=='passed' and products.get(int(aid),{}).get('source_hash')==m.get('source_hash') for aid,m in outputs.items())
     report['failed_results_total']=sum(m.get('validation')=='failed' for m in outputs.values())

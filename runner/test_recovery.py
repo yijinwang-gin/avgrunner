@@ -40,7 +40,7 @@ class RecoveryChecks(unittest.TestCase):
             self.assertEqual(report['valid_results_total'],1);self.assertEqual(report['api_calls_this_run'],0)
             self.assertEqual((root/'usage.jsonl').read_text(encoding='utf-8'),'existing usage')
             self.assertTrue(list((root/'backups').glob('*.json')))
-    def test_online_stops_after_first_bad_batch(self):
+    def test_bad_response_retries_are_bounded_and_do_not_hide_failure(self):
         profile={'model':'test','endpoint':'https://example.invalid','input_per_million':None,'output_per_million':None}
         items=[{'custom_id':str(i),'appids':[1],'body':jobs.make_body([self.d],profile),'estimate':{'reserved_cost_cny':None,'input_tokens_reserved':10,'output_tokens_reserved':10}} for i in range(2)]
         raw=self.response('length')
@@ -50,7 +50,7 @@ class RecoveryChecks(unittest.TestCase):
             def read(self):return json.dumps(raw).encode()
         with tempfile.TemporaryDirectory() as t,patch.object(jobs,'ROOT',pathlib.Path(t)),patch.object(jobs.urllib.request,'urlopen',return_value=Resp()) as api:
             report=jobs._run_jobs(items,[self.d],profile,'cheap',None,'fake-private-key',1000)
-            self.assertEqual(api.call_count,1);self.assertEqual(report['failed'],1);self.assertIn('RESPONSE_VALIDATION_STOP',report['stopped'])
+            self.assertEqual(api.call_count,6);self.assertEqual(report['failed'],2);self.assertIsNone(report['stopped']);self.assertEqual(len(report['response_retries']),4)
             self.assertNotIn('fake-private-key',(pathlib.Path(t)/'run_report.json').read_text(encoding='utf-8'))
     def test_regex_does_not_decide_compound_class(self):
         from rules import extract

@@ -32,6 +32,26 @@ def response_info(response):
         return {'finish_reason':str(choice.get('finish_reason'))[:80],'content_chars':len(content_text(message.get('content'))),'reasoning_chars':len(content_text(message.get('reasoning_content'))),'usage':usage_of(response)}
     except (ValueError,AttributeError,TypeError):return {'finish_reason':'invalid_response','content_chars':0,'reasoning_chars':0,'usage':{}}
 
+def decode_json(text):
+    repairs=[]
+    for _ in range(9):
+        try:return json.loads(text),repairs
+        except json.JSONDecodeError as exc:
+            if len(repairs)>=8:break
+            # Only remove a syntactically orphaned key repeated immediately with a colon.
+            if exc.msg=="Expecting ':' delimiter" and text[exc.pos:exc.pos+1]==',':
+                before=re.search(r'([,{])\s*("(?:[^"\\]|\\.)*")\s*$',text[:exc.pos])
+                after=re.match(r',\s*("(?:[^"\\]|\\.)*")\s*:',text[exc.pos:])
+                if before and after and json.loads(before[2])==json.loads(after[1]):
+                    text=text[:before.start(2)]+text[exc.pos+1:];repairs.append('removed orphaned duplicate key');continue
+            # Tokenize strings first so text inside a quotation is never rewritten.
+            tokens=list(re.finditer(r'"(?:[^"\\]|\\.)*"|[^\s]',text))
+            trailing=next((a for a,b in zip(tokens,tokens[1:]) if a[0]==',' and b[0] in ('}',']')),None)
+            if trailing:
+                text=text[:trailing.start()]+text[trailing.end():];repairs.append('removed trailing comma');continue
+            raise ValueError('INVALID_JSON: line '+str(exc.lineno)+' column '+str(exc.colno)) from exc
+    raise ValueError('INVALID_JSON: repair limit exceeded')
+
 def parse_response(response,records,allowed):
     body=unwrap(response)
     if body.get('error'):raise ValueError('API_ERROR: response contains an error object')
@@ -48,8 +68,7 @@ def parse_response(response,records,allowed):
         match=re.fullmatch(r'```(?:json)?\s*([\s\S]*?)\s*```',text,re.I)
         if not match:raise ValueError('INVALID_JSON: incomplete code fence')
         text=match[1]
-    try:payload=json.loads(text)
-    except json.JSONDecodeError as exc:raise ValueError('INVALID_JSON: line '+str(exc.lineno)+' column '+str(exc.colno)) from exc
+    payload,repairs=decode_json(text)
     if not isinstance(payload,dict) or not isinstance(payload.get('products'),list):raise ValueError('INVALID_JSON_SCHEMA: products missing')
     expected={d['appid']:d for d in records};grouped={};errors={};valid={}
     for p in payload['products']:
@@ -63,4 +82,6 @@ def parse_response(response,records,allowed):
             if any(m['name'] not in allowed for m in p['mechanisms']):raise ValueError('Mechanism name outside codebook')
             valid[aid]=attach_input_context(p,d)
         except (ValueError,TypeError,KeyError) as exc:errors[aid]=str(exc)
-    return valid,errors,('finish_reason missing; complete JSON and schema validated' if not normalized else None)
+    warnings=(['finish_reason missing; complete JSON and schema validated'] if not normalized else [])
+    if repairs:warnings.append('JSON_SYNTAX_REPAIRED: '+'; '.join(repairs))
+    return valid,errors,('; '.join(warnings) or None)

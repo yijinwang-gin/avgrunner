@@ -64,6 +64,10 @@ __pycache__/
 /runner/job_history/
 /runner/run_report.json
 /runner/recovery_report.json
+/runner/review_cache/
+/runner/review_backfill_report.json
+/runner/review_fetch_report.json
+/runner/review_fetch.lock
 /runner/catalog.json
 /runner/analysis.json
 /runner/tag_clusters.json

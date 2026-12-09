@@ -1,6 +1,6 @@
 """Prepare grouped Hunyuan requests, validate evidence, cache and budget calls.
 Default command is prepare: it writes requests and estimates, and NEVER calls an API.
-Online execution requires `run`, an environment key, and an explicit CNY budget.
+Online execution requires `run` and an environment key; budgets are optional.
 """
 import argparse,datetime,hashlib,json,os,pathlib,time,urllib.error,urllib.request,uuid
 from response_tools import parse_response,response_info,usage_of
@@ -15,7 +15,7 @@ def make_body(records,profile):
     options=profile.get('body_options',{})
     if not isinstance(options,dict):raise ValueError('body_options must be an object')
     if set(options)&{'model','messages','stream','max_tokens','max_completion_tokens'}:raise ValueError('body_options cannot override protected request fields; use max_output_tokens')
-    cap=profile.get('max_output_tokens',8192)
+    cap=profile.get('max_output_tokens')
     if cap is not None:
         if isinstance(cap,bool) or not isinstance(cap,int) or not 512<=cap<=65536:raise ValueError('max_output_tokens must be null or an integer in 512..65536')
     body={**options,'model':profile['model'],'messages':[{'role':'system','content':SYSTEM},{'role':'user','content':json.dumps([request_record(d) for d in records],ensure_ascii=False)}],'stream':False}
@@ -32,7 +32,7 @@ def estimate(body,profile):
     # deliberately conservative reservation to avoid spending based on averages.
     upper=len(text.encode('utf-8'))+1024
     approx=len(text)/3
-    output=body.get('max_tokens',profile.get('output_tokens_reservation'))
+    output=body.get('max_tokens',profile.get('output_tokens_reservation',32768))
     if isinstance(output,bool) or not isinstance(output,int) or output<1:raise ValueError('Without max_output_tokens, configure a positive output_tokens_reservation for budget planning; it is not sent to the API')
     return {'input_tokens_heuristic':round(approx),'input_tokens_reserved':upper,'output_tokens_reserved':output,'reserved_cost_cny':cost(upper,output,profile),'illustrative_cost_cny':cost(approx,len(json.loads(body['messages'][1]['content']))*300,profile)}
 
@@ -75,35 +75,47 @@ def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=
         archive=ROOT/'job_history';archive.mkdir(exist_ok=True);manifest.replace(archive/(str(time.time_ns())+'_'+manifest.name))
     temporary.replace(manifest)
     priced=profile.get('input_per_million') is not None and profile.get('output_per_million') is not None
-    report={'tier':tier,'model':profile['model'] or '内部模型名待配置','products':len(D),'requests':len(jobs),'group_size':batch_size,'input_tokens_heuristic':sum(j['estimate']['input_tokens_heuristic'] for j in jobs),'input_tokens_reserved':sum(j['estimate']['input_tokens_reserved'] for j in jobs),'output_tokens_reserved':sum(j['estimate']['output_tokens_reserved'] for j in jobs),'illustrative_cost_cny':round(sum(j['estimate']['illustrative_cost_cny'] for j in jobs),4) if priced else None,'reserved_cost_cny':round(sum(j['estimate']['reserved_cost_cny'] for j in jobs),4) if priced else None,'pricing_date':config['pricing_checked_on'],'pricing_source':config['pricing_source'],'api_calls':0,'smoke_test':smoke_test,'request_output_limit':profile.get('max_output_tokens',8192),'timeout_seconds':int(profile.get('timeout_seconds',180)),'note':'输入为启发式预留；真实用量以usage为准。request_output_limit=null表示不发送输出上限，输出预留只供预算检查，不传给API，也不会中途截断回答；服务端仍有自身上限。内部计费未知时不估金额。分组调用并非平台Batch折扣。'}
+    report={'tier':tier,'model':profile['model'] or '内部模型名待配置','products':len(D),'requests':len(jobs),'group_size':batch_size,'input_tokens_heuristic':sum(j['estimate']['input_tokens_heuristic'] for j in jobs),'input_tokens_reserved':sum(j['estimate']['input_tokens_reserved'] for j in jobs),'output_tokens_reserved':sum(j['estimate']['output_tokens_reserved'] for j in jobs),'illustrative_cost_cny':round(sum(j['estimate']['illustrative_cost_cny'] for j in jobs),4) if priced else None,'reserved_cost_cny':round(sum(j['estimate']['reserved_cost_cny'] for j in jobs),4) if priced else None,'pricing_date':config['pricing_checked_on'],'pricing_source':config['pricing_source'],'api_calls':0,'smoke_test':smoke_test,'request_output_limit':profile.get('max_output_tokens'),'timeout_seconds':int(profile.get('timeout_seconds',180)),'note':'输入为启发式预留；真实用量以usage为准。request_output_limit=null表示不发送输出上限，输出预留只供预算检查，不传给API，也不会中途截断回答；服务端仍有自身上限。内部计费未知时不估金额。分组调用并非平台Batch折扣。'}
     dump(ROOT/f'model_plan_{tier}.json',report);print(json.dumps(report,ensure_ascii=False,indent=2));return jobs,D,profile
 
-def run(tier,budget,batch_size,include_calibration=False,max_total_tokens=None,limit=None,retry_failed=False,smoke_test=False,refresh_classification=False):
+def run(tier,budget,batch_size,include_calibration=False,max_total_tokens=None,limit=None,retry_failed=False,smoke_test=False,refresh_classification=False,continue_on_server_error=False,retry_unresolved_job=None):
     jobs,D,profile=prepare(tier,batch_size,include_calibration,limit,retry_failed,smoke_test,refresh_classification)
     if smoke_test and len(D)!=1:raise RuntimeError('No eligible product for smoke test; no API request sent.')
     if not profile.get('endpoint') or not profile.get('model'):raise RuntimeError('Internal HY endpoint/model not configured; no request sent.')
     key=os.environ.get(profile['key_env'])
     if not key:raise RuntimeError('API key not configured. Set the configured env var privately; no request sent.')
-    if budget is None and not max_total_tokens:raise ValueError('Set a money budget with prices or a total token reservation cap')
+    if max_total_tokens is not None and max_total_tokens<=0:raise ValueError('Explicit token cap must be positive')
     if budget is not None and (budget<=0 or cost(1,1,profile) is None):raise ValueError('Money budget needs positive configured unit prices')
     # One writer at a time keeps the reservation ledger correct.
     lock=ROOT/'model_run.lock'
     try:fd=os.open(lock,os.O_CREAT|os.O_EXCL|os.O_WRONLY);os.close(fd)
     except FileExistsError:raise RuntimeError('Another run or unresolved prior run holds the lock')
-    try:return _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens,smoke_test)
+    try:return _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens,smoke_test,continue_on_server_error,retry_unresolved_job)
     finally:lock.unlink(missing_ok=True)
 
-def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=False):
+def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=False,continue_on_server_error=False,retry_unresolved_job=None):
     cachedir=ROOT/'model_cache';cachedir.mkdir(exist_ok=True);ledger=ROOT/'usage.jsonl'
     records={d['appid']:d for d in D};outputs=model_results();start=time.monotonic()
     prior=[json.loads(s) for s in ledger.read_text(encoding='utf-8-sig').splitlines() if s.strip()] if ledger.exists() else []
     debited=sum(r.get('reserved_cost_cny') or 0 for r in prior if r.get('status')=='reserved')
     tokens_reserved=sum(r.get('reserved_tokens',0) for r in prior if r.get('status')=='reserved')
-    unresolved={r['job'] for r in prior if r.get('status')=='reserved'}-{r['job'] for r in prior if r.get('status') in ('received','rejected')}
+    latest={r['job']:r['status'] for r in prior}
+    unresolved={job for job,status in latest.items() if status=='reserved' or (status=='server_error' and not continue_on_server_error)}
+    if retry_unresolved_job:
+        if smoke_test or retry_unresolved_job not in unresolved:
+            raise ValueError('--retry-unresolved-job requires an outstanding job and cannot be used with --smoke-test')
+        with ledger.open('a',encoding='utf-8') as f:
+            f.write(json.dumps({'job':retry_unresolved_job,'status':'retry_authorized'})+'\n')
+        unresolved.remove(retry_unresolved_job)
     prior_tokens_reserved=tokens_reserved
     actual={k:sum(r.get('usage',{}).get(k,0) for r in prior if r.get('status')=='received') for k in ['prompt_tokens','completion_tokens']}
     report={'mode':'online','planned':len(D),'completed_batches':0,'successful':0,'failed':0,'api_calls_this_run':0,'stopped':None,'diagnostics':[],'smoke_test':smoke_test,'prior_unresolved_requests':len(unresolved),'classified':0,'needs_review':0}
     consecutive_invalid_batches=0
+    consecutive_server_errors=0
+    report['deferred_batches']=[]
+    report['response_retries']=[]
+    report['max_total_tokens']=max_total_tokens
+    jobs=list(jobs)
     for index,job in enumerate(jobs,1):
         cp=cachedir/(job['custom_id']+'.json');batch=[records[a] for a in job['appids']]
         if cp.exists():response=json.loads(cp.read_text(encoding='utf-8-sig'))
@@ -122,12 +134,23 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
             try:
                 with urllib.request.urlopen(req,timeout=int(profile.get('timeout_seconds',180))) as r:response=json.loads(r.read())
             except urllib.error.HTTPError as exc:
+                if 500<=exc.code<600 and continue_on_server_error and not smoke_test:
+                    with ledger.open('a',encoding='utf-8') as f:
+                        f.write(json.dumps({'job':job['custom_id'],'status':'server_error','http_status':exc.code})+'\n')
+                    report['deferred_batches'].append({'job':job['custom_id'],'appids':job['appids'],'http_status':exc.code})
+                    consecutive_server_errors+=1
+                    print(f'批次 {index}/{len(jobs)} 返回 HTTP {exc.code}，待下轮处理，保留本次预算预留',flush=True)
+                    if consecutive_server_errors>=3:
+                        report['stopped']='CONSECUTIVE_SERVER_ERROR_STOP: three consecutive HTTP 5xx responses';break
+                    time.sleep(5*consecutive_server_errors)
+                    continue
                 # An explicit HTTP rejection is settled; transport timeouts remain unresolved.
                 if exc.code in (400,401,403,404,405,413,415,422,429):
                     with ledger.open('a',encoding='utf-8') as f:f.write(json.dumps({'job':job['custom_id'],'status':'rejected','http_status':exc.code})+'\n')
                 report['stopped']='HTTP_REJECTED_STOP: '+str(exc.code)+'; check endpoint/authentication/request compatibility';break
             except Exception as exc:
                 report['stopped']='REQUEST_STOP: '+type(exc).__name__+'; request status unknown; reservation retained';break
+            consecutive_server_errors=0
             dump(cp,response);usage=usage_of(response)
             entry={'job':job['custom_id'],'tier':tier,'status':'received','usage':usage,'estimated_charge_cny':cost(usage.get('prompt_tokens',0),usage.get('completion_tokens',0),profile),'includes_cache_discount':False}
             with ledger.open('a',encoding='utf-8') as f:f.write(json.dumps(entry)+'\n')
@@ -136,6 +159,18 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
         try:valid,errors,warning=parse_response(response,batch,ALLOWED)
         except (ValueError,TypeError,KeyError) as exc:
             response_error=True;errors={d['appid']:str(exc) for d in batch}
+        attempt=job.get('retry_attempt',0)
+        if response_error and not smoke_test and attempt<2:
+            retry={**job,'custom_id':job.get('original_job',job['custom_id'])+'-retry'+str(attempt+1),'original_job':job.get('original_job',job['custom_id']),'retry_attempt':attempt+1}
+            # Each attempt gets its own immutable cache, manifest and usage entry.
+            archive=ROOT/'job_history';archive.mkdir(exist_ok=True)
+            path=archive/(str(time.time_ns())+'_response_retry.jsonl')
+            path.write_text(json.dumps(retry,ensure_ascii=False)+'\n',encoding='utf-8')
+            jobs.insert(index,retry)
+            report['response_retries'].append({'job':job['custom_id'],'retry_job':retry['custom_id'],'appids':job['appids'],'error':next(iter(errors.values()))})
+            dump(ROOT/'run_report.json',report)
+            print('响应无法安全修复，自动重试本批；原缓存与用量保留。',flush=True)
+            continue
         for d in batch:
             aid=d['appid'];base={'engine':'model','model':profile['model'],'tier':tier,'source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',PROMPT_VERSION),'validated_with_prompt':PROMPT_VERSION,'response_info':info,'job':job['custom_id']}
             if aid in valid:
@@ -144,27 +179,31 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
         report['completed_batches']+=1;report['successful']+=len(valid);report['failed']+=len(errors)
         report['classified']+=sum(not outputs[str(aid)]['needs_review'] for aid in valid)
         report['needs_review']+=sum(outputs[str(aid)]['needs_review'] for aid in valid)
-        report['diagnostics'].append({'job':job['custom_id'],'appids':job['appids'],**info,'successful':len(valid),'failed':len(errors),'errors':{str(k):v for k,v in errors.items()}})
+        report['diagnostics'].append({'job':job['custom_id'],'appids':job['appids'],**info,'warning':warning,'retry_attempt':attempt,'successful':len(valid),'failed':len(errors),'errors':{str(k):v for k,v in errors.items()}})
         dump(ROOT/'model_results.json',outputs)
         print(f"批次 {index}/{len(jobs)}：有效结果 {len(valid)} / 失败 {len(errors)}；大类已确定 {report['classified']} / 待复核 {report['needs_review']}；累计输入 {actual['prompt_tokens']} / 输出 {actual['completion_tokens']} tokens；耗时 {round(time.monotonic()-start)} 秒",flush=True)
         if errors and smoke_test:report['stopped']='SMOKE_VALIDATION_STOP: 单款试跑未通过';break
-        if response_error:report['stopped']='RESPONSE_VALIDATION_STOP: 整体响应截断/JSON或协议异常，先检查报告';break
         consecutive_invalid_batches=consecutive_invalid_batches+1 if errors and not valid else 0
         if consecutive_invalid_batches>=3:report['stopped']='CONSECUTIVE_VALIDATION_STOP: 连续3组无有效结果，暂停检查';break
         if errors:print('本组单款校验失败已记录，继续下一组；有效结果已保存。',flush=True)
-        if len(usage_of(response))<2:report['stopped']='USAGE_MISSING_STOP';break
+        if len(usage_of(response))<2:
+            if budget is not None or max_total_tokens is not None:report['stopped']='USAGE_MISSING_STOP';break
+            report.setdefault('usage_warnings',[]).append({'job':job['custom_id'],'warning':'usage missing; not treated as zero usage'})
     report.update({'actual_usage':actual,'reserved_tokens':tokens_reserved,'reserved_cny':debited,'elapsed_seconds':round(time.monotonic()-start)})
     report['unprocessed']=max(0,len(D)-report['successful']-report['failed'])
-    report['status']='interrupted' if report['stopped'] else 'completed_with_failures' if report['failed'] else 'completed'
+    report['status']='interrupted' if report['stopped'] else 'completed_with_failures' if report['failed'] or report['deferred_batches'] else 'completed'
     dump(ROOT/'run_report.json',report)
     if report['stopped']:print(report['stopped'],flush=True)
     print('MODEL_RESULTS',json.dumps({k:v for k,v in report.items() if k!='diagnostics'},ensure_ascii=False),flush=True)
     return report
 
 if __name__=='__main__':
-    ap=argparse.ArgumentParser();ap.add_argument('command',choices=['prepare','run']);ap.add_argument('--tier',choices=['cheap','review'],default='cheap');ap.add_argument('--group-size',type=int,default=3);ap.add_argument('--budget-cny',type=float);ap.add_argument('--max-total-tokens',type=int);ap.add_argument('--limit',type=int);ap.add_argument('--include-calibration',action='store_true');ap.add_argument('--retry-failed',action='store_true');ap.add_argument('--smoke-test',action='store_true');ap.add_argument('--refresh-classification',action='store_true');a=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('command',choices=['prepare','run']);ap.add_argument('--tier',choices=['cheap','review'],default='cheap');ap.add_argument('--group-size',type=int,default=3);ap.add_argument('--budget-cny',type=float);ap.add_argument('--max-total-tokens',type=int);ap.add_argument('--limit',type=int);ap.add_argument('--include-calibration',action='store_true');ap.add_argument('--retry-failed',action='store_true');ap.add_argument('--smoke-test',action='store_true');ap.add_argument('--refresh-classification',action='store_true')
+    ap.add_argument('--continue-on-server-error',action='store_true',help='Defer HTTP 5xx batches and retry them on a later run; preserve all reservations')
+    ap.add_argument('--retry-unresolved-job',help='Authorize retry of one outstanding job; preserve its existing reservation')
+    a=ap.parse_args()
     if not 1<=a.group_size<=10:raise SystemExit('Group size must be 1..10')
     if a.command=='prepare':prepare(a.tier,a.group_size,a.include_calibration,a.limit,a.retry_failed,a.smoke_test,a.refresh_classification)
     else:
-        result=run(a.tier,a.budget_cny,a.group_size,a.include_calibration,a.max_total_tokens,a.limit,a.retry_failed,a.smoke_test,a.refresh_classification)
-        if result.get('stopped') or result.get('failed'):raise SystemExit(2)
+        result=run(a.tier,a.budget_cny,a.group_size,a.include_calibration,a.max_total_tokens,a.limit,a.retry_failed,a.smoke_test,a.refresh_classification,a.continue_on_server_error,a.retry_unresolved_job)
+        if result.get('stopped') or result.get('failed') or result.get('deferred_batches'):raise SystemExit(2)

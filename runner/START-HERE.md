@@ -7,7 +7,7 @@
 在仓库根目录执行：
 
 ```powershell
-git pull
+$env:PYTHONUTF8 = '1'
 python runner/automate.py --recover-only --no-sync
 ```
 
@@ -16,12 +16,26 @@ python runner/automate.py --recover-only --no-sync
 ## 继续处理其余产品
 
 ```powershell
-python runner/automate.py --limit 500 --include-calibration --refresh-classification --retry-failed --group-size 3 --max-total-tokens 20000000 --no-sync
+python runner/automate.py --limit 500 --include-calibration --retry-failed --group-size 3 --continue-on-server-error --no-sync
 ```
 
-恢复后有效且同源的结果会跳过，即使最初来自旧提示词，也不重复收费。单款格式/标签校验失败记录后继续，整体接口异常/截断/JSON错误停止；连续3组全部失败暂停。completed_with_failures表示已经处理完但有个别失败；interrupted表示中途停止。
+免费内部HY默认不设累计token或金额上限；`usage.jsonl`只记录历史，默认不会因累计用量停工。同源有效分类自动跳过，不因提示词更新重跑。只有显式提供`--max-total-tokens`或金额预算才会限制；服务端限制及私有配置中明确设置的输出上限仍生效。
 
-20,000,000是累计保守预留预算，不是实际消耗或每次输出上限。接口超时、输出上限和思考模式以本机model_profiles.json为准。需切换Flash并取消客户端输出上限时，可先运行python runner/configure_model.py --model hy4-flash；不改Key，不调用模型。
+重复孤立键和字符串外尾逗号会有限修复，原响应不改，结果记录`JSON_SYNTAX_REPAIRED`并保留待复核。不可安全修复的整批JSON/截断响应最多追加两次重试，每次独立缓存、请求清单和用量记录；耗尽后记失败继续。连续3批无有效结果才暂停。单款试跑最多一次请求；鉴权失败和超时等未知请求状态不无限重试。`completed_with_failures`表示执行至末批但仍有失败，`interrupted`表示中途停止。
+
+需主动切换Flash并取消私有配置中的客户端输出上限时，可运行`python runner/configure_model.py --model hy4-flash`；不改Key，不调用模型。不要与运行中的任务并行修改配置。
+
+## 仅补齐真实好评数
+
+先运行`python runner/backfill_reviews.py`查看计划；再运行`python runner/backfill_reviews.py --run`补齐全部缺失项。可用`--limit 20`分批，重启时跳过成功项；`--refresh`主动刷新已有真实计数。只采集全语言评价摘要，不调用HY，也不改变正文、图片、来源哈希与模型结果。
+
+旧`/appreviews`接口已被Steam官方弃用，实测会302跳转商店首页；现已迁移匿名`IUserReviewsService/GetAppReviews/v1/`，通过`input_json`传参，读取`response.query_summary`，不要求旧`success`字段。
+
+HY正在运行时可先执行`python runner/backfill_reviews.py --fetch-only`，只抓摘要到`review_cache/`，不写产品文件。`review_fetch_report.json`记录缓存覆盖和失败；断点续跑跳过成功项。
+
+等HY和恢复任务结束，再执行`python runner/backfill_reviews.py --apply-cache-only --include-seed`，不联网，只应用已缓存摘要；自动备份并更新产品、已有导出和内置种子，分类与来源哈希不变。缓存缺失会明确失败，不伪造好评数。
+
+常规`--run`模式仍可直接采集并回填，但不能与HY或恢复并行。完成后由所有者导入`atlas_payload.json`更新线上；网站新版也有“补齐已有产品真实好评数”入口，改动仍需另行验证和发布。
 
 ## 配置与导入
 

@@ -1,4 +1,5 @@
 import type {Dataset} from './catalog';
+import {mergeReviews} from './steam-reviews';
 
 export function validateImport(input:Dataset) {
  if(!Array.isArray(input?.products)||input.products.length===0||input.products.length>30000)throw new Error('产品数组为空或格式错误');
@@ -21,8 +22,9 @@ export function mergeImport(current:Dataset,incoming:Dataset) {
   // A stale file may contribute classifications, but cannot replace a newer source.
   const oldTime=Date.parse(old.details_fetched_at_utc||old.collected_at_utc||'')||0;
   const newTime=Date.parse(p.details_fetched_at_utc||p.collected_at_utc||'')||0;
-  if(!compatible&&oldTime>=newTime){sourceConflicts++;continue;}
-  const merged={...old,...p,images:{...old.images,...p.images}};
+  const reviews=mergeReviews(old,p);
+  if(!compatible&&oldTime>=newTime){sourceConflicts++;map.set(p.appid,{...old,...reviews});continue;}
+  const merged={...old,...p,...reviews,images:{...old.images,...p.images}};
   if(p.classification?.engine==='model')classificationUpdated++;
   else if(compatible&&old.classification?.engine==='model'){
    merged.classification=old.classification;merged.themes=old.themes;merged.settings=old.settings;merged.source_hash=old.source_hash;preservedClassifications++;

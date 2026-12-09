@@ -9,7 +9,9 @@ class OnlineWorkflowChecks(unittest.TestCase):
     def test_protected_fields_and_compatibility(self):
         d={'appid':1,'name':'Test','tags':[],'about_the_game':'Read the story.'}
         body=jobs.make_body([d],{'model':'test'})
-        self.assertNotIn('response_format',body);self.assertEqual(body['max_tokens'],8192)
+        self.assertNotIn('response_format',body);self.assertNotIn('max_tokens',body)
+        self.assertEqual(jobs.make_body([d],{'model':'test','max_output_tokens':8192})['max_tokens'],8192)
+        self.assertEqual(jobs.estimate(body,{'model':'test'})['output_tokens_reserved'],32768)
         with self.assertRaises(ValueError):jobs.make_body([d],{'model':'test','body_options':{'max_tokens':100}})
     def test_model_classification_does_not_require_verbatim_choice_evidence(self):
         d={'appid':1,'name':'Test','tags':[],'about_the_game':'Solve puzzles.','_require_structure':True}

@@ -9,7 +9,8 @@ class ConfigurationChecks(unittest.TestCase):
         body=jobs.make_body([d],p)
         self.assertNotIn('max_tokens',body);self.assertNotIn('max_completion_tokens',body)
         self.assertEqual(jobs.estimate(body,p)['output_tokens_reserved'],65536)
-        with self.assertRaises(ValueError):jobs.estimate(body,{'model':'fixture'})
+        self.assertEqual(jobs.estimate(body,{'model':'fixture'})['output_tokens_reserved'],32768)
+        with self.assertRaises(ValueError):jobs.estimate(body,{'model':'fixture','output_tokens_reservation':0})
     def test_configuration_preserves_private_settings_and_resets_no_think(self):
         with tempfile.TemporaryDirectory() as t:
             path=pathlib.Path(t)/'model_profiles.json'
