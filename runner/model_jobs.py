@@ -91,7 +91,7 @@ def prepare(tier,batch_size=3,include_calibration=False,limit=None,retry_failed=
         archive=ROOT/'job_history';archive.mkdir(exist_ok=True);manifest.replace(archive/(str(time.time_ns())+'_'+manifest.name))
     temporary.replace(manifest)
     priced=profile.get('input_per_million') is not None and profile.get('output_per_million') is not None
-    report={'tier':tier,'model':profile['model'] or '内部模型名待配置','products':len(D),'requests':len(jobs),'expected_review_requests':0,'conditional_review_max':len(jobs),'workflow':'classify_self_check_then_review_conflicts','group_size':batch_size,'input_tokens_heuristic':sum(j['estimate']['input_tokens_heuristic'] for j in jobs),'input_tokens_reserved':sum(j['estimate']['input_tokens_reserved'] for j in jobs),'output_tokens_reserved':sum(j['estimate']['output_tokens_reserved'] for j in jobs),'illustrative_cost_cny':round(sum(j['estimate']['illustrative_cost_cny'] for j in jobs),4) if priced else None,'reserved_cost_cny':round(sum(j['estimate']['reserved_cost_cny'] for j in jobs),4) if priced else None,'pricing_date':config['pricing_checked_on'],'pricing_source':config['pricing_source'],'api_calls':0,'smoke_test':smoke_test,'request_output_limit':profile.get('max_output_tokens'),'timeout_seconds':int(profile.get('timeout_seconds',180)),'note':'输入为启发式预留；真实用量以usage为准。request_output_limit=null表示不发送输出上限，输出预留只供预算检查，不传给API，也不会中途截断回答；服务端仍有自身上限。内部计费未知时不估金额。分组调用并非平台Batch折扣。'}
+    report={'tier':tier,'model':profile['model'] or '内部模型名待配置','products':len(D),'requests':len(jobs),'expected_review_requests':0,'conditional_review_max':0,'workflow':'classify_self_check_direct_export','group_size':batch_size,'input_tokens_heuristic':sum(j['estimate']['input_tokens_heuristic'] for j in jobs),'input_tokens_reserved':sum(j['estimate']['input_tokens_reserved'] for j in jobs),'output_tokens_reserved':sum(j['estimate']['output_tokens_reserved'] for j in jobs),'illustrative_cost_cny':round(sum(j['estimate']['illustrative_cost_cny'] for j in jobs),4) if priced else None,'reserved_cost_cny':round(sum(j['estimate']['reserved_cost_cny'] for j in jobs),4) if priced else None,'pricing_date':config['pricing_checked_on'],'pricing_source':config['pricing_source'],'api_calls':0,'smoke_test':smoke_test,'request_output_limit':profile.get('max_output_tokens'),'timeout_seconds':int(profile.get('timeout_seconds',180)),'note':'输入为启发式预留；真实用量以usage为准。request_output_limit=null表示不发送输出上限，输出预留只供预算检查，不传给API，也不会中途截断回答；服务端仍有自身上限。内部计费未知时不估金额。分组调用并非平台Batch折扣。'}
     dump(ROOT/f'model_plan_{tier}.json',report);print(json.dumps(report,ensure_ascii=False,indent=2));return jobs,D,profile
 
 def run(tier,budget,batch_size,include_calibration=False,max_total_tokens=None,limit=None,retry_failed=False,smoke_test=False,refresh_classification=False,continue_on_server_error=False,retry_unresolved_job=None,review_appids=None):
@@ -139,6 +139,7 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
             for d in batch:
                 d['_require_interaction_facts']=True;d['_require_quality_review']=job['workflow_stage'] in ('review','final')
                 d['_decisive_classification']=job.get('classification_policy')=='semantic'
+                d['_three_class_classification']=job.get('prompt_version')==PROMPT_VERSION
                 d['_quality_review_mode']='self_check' if job['workflow_stage']=='final' else 'independent'
         if cp.exists():response=json.loads(cp.read_text(encoding='utf-8-sig'))
         else:
@@ -211,20 +212,6 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
                 continue
         if job.get('workflow_stage')=='final':
             report['self_check_batches']+=1
-            conflicts={aid:p for aid,p in valid.items() if any(x!='INTERACTION_FACTS_INSUFFICIENT' for x in p.get('quality_checks',{}).get('consistency_issues',[])) or p.get('quality_review',{}).get('issues')}
-            if conflicts:
-                review=make_review_job(job,conflicts,batch,profile)
-                archive=ROOT/'job_history';archive.mkdir(exist_ok=True)
-                (archive/(str(time.time_ns())+'_quality_review.jsonl')).write_text(json.dumps(review,ensure_ascii=False)+'\n',encoding='utf-8')
-                jobs.insert(index,review)
-                for aid in conflicts:
-                    valid.pop(aid)
-                    if str(aid) in outputs:
-                        outputs[str(aid)]['needs_review']=True
-                        outputs[str(aid)]['review_attempt']={'status':'pending','job':review['custom_id'],'stage':'review'}
-                batch=[d for d in batch if d['appid'] not in conflicts]
-                dump(ROOT/'model_results.json',outputs)
-                report['diagnostics'].append({'job':job['custom_id'],'workflow_stage':'final','conditional_review_appids':list(conflicts),**info})
         if job.get('workflow_stage')=='review':report['review_batches']+=1
         for d in batch:
             aid=d['appid'];base={'engine':'model','model':profile['model'],'tier':tier,'source_hash':d.get('source_hash'),'prompt_version':job.get('prompt_version',PROMPT_VERSION),'validated_with_prompt':PROMPT_VERSION,'response_info':info,'job':job['custom_id'],'workflow_stage':job.get('workflow_stage','legacy'),'draft_job':job.get('draft_job')}
@@ -235,11 +222,11 @@ def _run_jobs(jobs,D,profile,tier,budget,key,max_total_tokens=None,smoke_test=Fa
                 outputs[str(aid)]['needs_review']=True
                 outputs[str(aid)]['review_attempt']={'status':'failed','job':job['custom_id'],'stage':job['workflow_stage'],'error':errors.get(aid,'Unknown review failure')}
         report['completed_batches']+=1;report['successful']+=len(valid);report['failed']+=len(errors)
-        report['classified']+=sum(not outputs[str(aid)]['needs_review'] for aid in valid)
+        report['classified']+=sum(outputs[str(aid)]['output']['primary'] in ('基础玩法','替代玩法','复合玩法') for aid in valid)
         report['needs_review']+=sum(outputs[str(aid)]['needs_review'] for aid in valid)
         report['diagnostics'].append({'job':job['custom_id'],'appids':job['appids'],**info,'warning':warning,'workflow_stage':job.get('workflow_stage','legacy'),'retry_attempt':attempt,'successful':len(valid),'failed':len(errors),'errors':{str(k):v for k,v in errors.items()}})
         dump(ROOT/'model_results.json',outputs)
-        print(f"批次 {index}/{len(jobs)}：有效结果 {len(valid)} / 失败 {len(errors)}；大类已确定 {report['classified']} / 待复核 {report['needs_review']}；累计输入 {actual['prompt_tokens']} / 输出 {actual['completion_tokens']} tokens；耗时 {round(time.monotonic()-start)} 秒",flush=True)
+        print(f"批次 {index}/{len(jobs)}：有效结果 {len(valid)} / 失败 {len(errors)}；三类已标注 {report['classified']} / 低置信或警告 {report['needs_review']}；累计输入 {actual['prompt_tokens']} / 输出 {actual['completion_tokens']} tokens；耗时 {round(time.monotonic()-start)} 秒",flush=True)
         if errors and smoke_test:report['stopped']='SMOKE_VALIDATION_STOP: 单款试跑未通过';break
         consecutive_invalid_batches=consecutive_invalid_batches+1 if errors and not valid else 0
         if consecutive_invalid_batches>=3:report['stopped']='CONSECUTIVE_VALIDATION_STOP: 连续3组无有效结果，暂停检查';break

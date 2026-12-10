@@ -4,7 +4,11 @@ import {mergeReviews} from './steam-reviews';
 export function validateImport(input:Dataset) {
  if(!Array.isArray(input?.products)||input.products.length===0||input.products.length>30000)throw new Error('产品数组为空或格式错误');
  const ids=new Set<number>();
- for(const p of input.products){if(!Number.isInteger(p.appid)||ids.has(p.appid)||typeof p.name!=='string')throw new Error('产品ID缺失或重复');ids.add(p.appid);}
+ for(const p of input.products){
+  if(!Number.isInteger(p.appid)||ids.has(p.appid)||typeof p.name!=='string')throw new Error('产品ID缺失或重复');ids.add(p.appid);
+  const version=Number(String(p.classification?.prompt_version||'').match(/-v(\d+)/)?.[1]||0);
+  if(p.classification?.engine==='model'&&version>=10&&!['基础玩法','替代玩法','复合玩法'].includes(p.classification?.primary))throw new Error(`AppID ${p.appid} 的 v10+ 模型分类不属于基础、替代、复合三类`);
+ }
  const valid=input.products.filter(p=>p.classification?.engine==='model').length;
  const failed=input.products.filter(p=>p.classification_attempt?.status==='failed').length;
  if(input.metadata?.classification_export_ready===false||(Number(input.metadata?.hy_calls)>0&&valid===0))throw new Error(`文件记录了HY调用，但有效模型分类为0款（失败记录${failed}款）。这不是成功的分类更新，请先运行离线恢复并查看报告。`);

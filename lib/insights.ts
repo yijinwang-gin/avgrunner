@@ -14,7 +14,7 @@ export const PRIMARY_NAMES=['基础类','替代类','复合类'] as const;
 const PRIMARY_MAP:Record<string,string>={'基础玩法':'基础类','替代玩法':'替代类','复合玩法':'复合类','基础类':'基础类','替代类':'替代类','复合类':'复合类'};
 export function primaryClass(p:any):string {
  const c=p.classification||{};
- if(!['model','inherited_manual','supplemental_manual'].includes(c.engine)||c.uncertain)return '待确认';
+ if(!['model','inherited_manual','supplemental_manual'].includes(c.engine))return '待确认';
  return PRIMARY_MAP[c.primary]||'待确认';
 }
 export function primaryCounts(products:any[]) {
@@ -43,7 +43,7 @@ export function evidenceFor(p:any,m:any):{supported:boolean;label:string;quote:s
  const c=p.classification||{},quote=typeof m.quote==='string'?m.quote.trim():'';
  const source=[p.short_description,p.about_the_game,p.supplemental?.text].filter(x=>typeof x==='string').join('\n');
  const explanation=m.operation||c.classification_reason||c.summary||'';
- if(c.engine==='model')return {supported:!!classificationInput(p).trim(),label:c.uncertain?'模型分类，待复核':c.quality_checks?.review_completed?(c.quality_checks.review_mode==='self_check'?'模型自检，未人工核验':'模型二次复核，未人工核验'):'模型分类，未人工核验',quote:'',explanation};
+ if(c.engine==='model')return {supported:!!classificationInput(p).trim(),label:c.uncertain?'模型分类，低置信':c.quality_checks?.review_completed?(c.quality_checks.review_mode==='self_check'?'模型自检，未人工核验':'模型二次复核，未人工核验'):'模型分类，未人工核验',quote:'',explanation};
  const exists=containsEvidence(source,quote);
  if(exists&&c.engine==='supplemental_manual')return {supported:true,label:'补充资料初分',quote,explanation};
  if(exists&&c.engine==='inherited_manual'&&containsEvidence(String(c.manual_evidence||'').toLowerCase(),quote.toLowerCase()))return {supported:true,label:'人工初分依据',quote,explanation};

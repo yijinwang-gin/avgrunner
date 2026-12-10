@@ -72,9 +72,9 @@ test('flat labels merge synonyms without creating hierarchy',()=>{
  const rows=api.buildMechanisms([p]);assert.equal(rows.length,1);assert.equal(rows[0].name,'逻辑推理');assert.equal(rows[0].products.length,1);
  assert.equal(api.hasSupportedMechanism(p,'逻辑推理'),true);assert.equal(api.mechanismLabel('训练竞赛'),'养成');assert.equal(api.mechanismLabel('饮品影响叙事'),'职业操作');
 });
-test('three-class chart excludes rule guesses and uncertain assignments',()=>{
+test('three-class chart excludes rule guesses but retains uncertain model assignments',()=>{
  const valid=game(1),rule=game(2,{classification:{engine:'rules',primary:'复合玩法',mechanisms:[m()]}}),uncertain=game(3,{classification:{engine:'model',primary:'复合玩法',uncertain:true,mechanisms:[m()]}});
- const result=api.primaryCounts([valid,rule,uncertain]);assert.equal(result['替代类'],1);assert.equal(result['复合类'],0);assert.equal(result['待确认'],2);
+ const result=api.primaryCounts([valid,rule,uncertain]);assert.equal(result['替代类'],1);assert.equal(result['复合类'],1);assert.equal(result['待确认'],1);
 });
 test('five display directions deduplicate products and retain pure reading',()=>{
  const basic=game(1,{classification:{engine:'model',primary:'基础玩法',other_core_status:'明确没有',mechanisms:[]}});

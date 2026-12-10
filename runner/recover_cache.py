@@ -59,6 +59,7 @@ def recover(root):
                     for item in batch:
                         item['_require_interaction_facts']=True;item['_require_quality_review']=True
                         item['_decisive_classification']=job.get('classification_policy')=='semantic'
+                        item['_three_class_classification']=job.get('prompt_version')==PROMPT_VERSION
                         item['_quality_review_mode']='self_check' if job['workflow_stage']=='final' else 'independent'
                 raw=read(cp);valid,errors,warning=parse_response(raw,batch,ALLOWED)
                 for x in supplied:
