@@ -52,7 +52,7 @@ def decode_json(text):
             raise ValueError('INVALID_JSON: line '+str(exc.lineno)+' column '+str(exc.colno)) from exc
     raise ValueError('INVALID_JSON: repair limit exceeded')
 
-def parse_response(response,records,allowed=None):
+def parse_response(response,records,allowed):
     body=unwrap(response)
     if body.get('error'):raise ValueError('API_ERROR: response contains an error object')
     choices=body.get('choices')
@@ -79,6 +79,7 @@ def parse_response(response,records,allowed=None):
             items=grouped.get(aid,[])
             if len(items)!=1:raise ValueError('MISSING_OR_DUPLICATE_APPID')
             p=validate({'products':items},[d])[0]
+            if any(m['name'] not in allowed for m in p['mechanisms']):raise ValueError('Mechanism name outside codebook')
             valid[aid]=attach_input_context(p,d)
         except (ValueError,TypeError,KeyError) as exc:errors[aid]=str(exc)
     warnings=(['finish_reason missing; complete JSON and schema validated'] if not normalized else [])

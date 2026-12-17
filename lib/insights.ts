@@ -87,7 +87,7 @@ export function comparableScope(products:any[],requested:ReviewScope):string {
  return n('store_page_all_reviews')>=n('english_language')?'store_page_all_reviews':'english_language';
 }
 export const REPRESENTATIVE_LIMIT=5;
-export type CaseItem={kind:string;product:any;reason:string;quote:string;explanation:string;basis:string};
+export type CaseItem={kind:string;product:any;reason:string;quote:string;explanation:string;basis:string;tags?:string[]};
 export function representativeReason(p:ResearchProduct,mechanisms:ProductMechanism[]):string {
  const sentence=(value:unknown,limit=160)=>{
   if(typeof value!=='string')return '';
@@ -128,7 +128,8 @@ export function selectRepresentatives(products:ResearchProduct[],scope:ReviewSco
   const relevant=mechanismsOf(p).filter(m=>matches(p,m)).sort((a,b)=>priority(a)-priority(b));
   const m=relevant[0];
   const basis=m?evidenceFor(p,m):{quote:'',explanation:p.classification?.classification_reason||p.classification?.summary||'',label:p.classification?.engine==='model'?'模型分类，未人工核验':'人工初分，待复核'};
-  return {kind:`好评代表 ${index+1}`,product:p,reason:representativeReason(p,relevant),quote:basis.quote,explanation:basis.explanation,basis:basis.label};
+  const tags=[...new Set(relevant.map(mechanism=>mechanismLabel(mechanism.name)).filter(Boolean))];
+  return {kind:`好评代表 ${index+1}`,product:p,reason:representativeReason(p,relevant),quote:basis.quote,explanation:basis.explanation,basis:basis.label,tags};
  });
  return {cases,scope:resolvedScope,comparableCount:ranked.length};
 }

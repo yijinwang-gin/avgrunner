@@ -34,7 +34,13 @@ const model={
   themes:['悬疑'],settings:['近未来'],tags:[{name_en:'Visual Novel',name_zh:'视觉小说'},{name_en:'Mystery',name_zh:'悬疑'}],
   classification:{engine:'model',primary:'替代玩法',prompt_version:'taxonomy-v7-open',mechanisms:[{name:'地图标注推理',directions:['探索与解谜'],operation:'在地图标注线索并推断路线',prominence:'核心'}]},
   review_summary:{scope:'store_page_all_reviews',total_reviews:255,total_positive:250,total_negative:5,fetched_at_utc:'2026-12-01'},
-  images:{cover:'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/99000001/header.jpg',screenshots:[]},
+  images:{
+    cover:'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/99000001/header.jpg',
+    screenshots:[{
+      full:'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/99000001/screen.jpg',
+      thumbnail:'https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/99000001/thumb.jpg',
+    }],
+  },
 };
 const seed=JSON.parse(await fs.readFile('lib/seed.json','utf8'));
 const legacy={
@@ -92,7 +98,10 @@ context.fetch=async(input,init)=>{
     largestRequest=Math.max(largestRequest,Buffer.byteLength(init.body));
     return bulk.POST(new Request(url+input,{...init,headers:owner}));
   }
-  cdnReads++;return new Response(new Uint8Array([255,216,255,217]),{headers:{'content-type':'image/jpeg'}});
+  cdnReads++;
+  if(String(input).endsWith('/screen.jpg'))return new Response(null,{status:502});
+  if(String(input).endsWith('/thumb.jpg')&&new URL(input).hostname==='shared.akamai.steamstatic.com')throw new TypeError('CDN unavailable');
+  return new Response(new Uint8Array([255,216,255,217]),{headers:{'content-type':'image/jpeg'}});
 };
 
 const rawIds=[];
@@ -110,6 +119,7 @@ assert.deepEqual(insight.coverage,prior.coverage);
 assert.deepEqual(insight.directions,prior.directions);
 assert.equal(insight.selected.count,prior.selected.count);
 assert.equal(insight.picks.cases[0].product.appid,model.appid);
+assert.deepEqual(Array.from(insight.picks.cases[0].tags),['地图标注推理']);
 assert.equal((await read({mode:'detail',appid:model.appid})).classification.prompt_version,model.classification.prompt_version);
 for(let idx=0;idx<2;idx++){
   const response=await media.GET(new Request(url+'/api/media?id='+model.appid));
@@ -117,6 +127,15 @@ for(let idx=0;idx<2;idx++){
   assert.equal(response.headers.get('X-Atlas-Media-Cache'),idx?'hit':'miss');
 }
 assert.equal(cdnReads,1);
+const fallback=await media.GET(new Request(url+'/api/media?id='+model.appid+'&kind=full'));
+assert.equal(fallback.status,302);
+assert.equal(fallback.headers.get('Location'),model.images.screenshots[0].full);
+assert.equal(fallback.headers.get('Cache-Control'),'no-store');
+assert.equal(cdnReads,3);
+const alternate=await media.GET(new Request(url+'/api/media?id='+model.appid+'&kind=thumb'));
+assert.equal(alternate.status,200);
+assert.equal(alternate.headers.get('X-Atlas-Media-Cache'),'miss');
+assert.equal(cdnReads,5);
 
 const incomplete=webcrypto.randomUUID();
 assert.equal((await post({action:'begin',id:incomplete})).status,200);

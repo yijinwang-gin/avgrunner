@@ -10,12 +10,10 @@ def credential(env_name,account):
     except Exception:return None
 def run(script,*args,env=None):subprocess.run([sys.executable,str(ROOT/script),*args],cwd=ROOT,env=env,check=True)
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('--limit',type=int,default=20);ap.add_argument('--max-total-tokens',type=int,help='Optional cumulative reservation cap; omitted means unlimited');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--no-sync',action='store_true');ap.add_argument('--recover-only',action='store_true');ap.add_argument('--retry-failed',action='store_true');ap.add_argument('--group-size',type=int,default=3);ap.add_argument('--include-calibration',action='store_true');ap.add_argument('--refresh-classification',action='store_true');ap.add_argument('--smoke-test',action='store_true',help='Single-product classification and self-check; extra review only for conflicts, no automatic response retries')
+    ap=argparse.ArgumentParser();ap.add_argument('--limit',type=int,default=20);ap.add_argument('--max-total-tokens',type=int,help='Optional cumulative reservation cap; omitted means unlimited');ap.add_argument('--prepare-only',action='store_true');ap.add_argument('--no-sync',action='store_true');ap.add_argument('--recover-only',action='store_true');ap.add_argument('--retry-failed',action='store_true');ap.add_argument('--group-size',type=int,default=3);ap.add_argument('--include-calibration',action='store_true');ap.add_argument('--refresh-classification',action='store_true');ap.add_argument('--smoke-test',action='store_true',help='Single-product explicit retry, at most one request; preserves prior ledger')
     ap.add_argument('--continue-on-server-error',action='store_true',help='Defer HTTP 5xx batches and retry them on a later run; preserve all reservations')
     ap.add_argument('--retry-unresolved-job',help='Authorize retry of one outstanding job; preserve its existing reservation')
-    ap.add_argument('--review-appids',nargs='+',type=int,help='Explicitly audit only the named existing products')
     a=ap.parse_args()
-    if a.review_appids and (a.recover_only or any(aid<=0 for aid in a.review_appids)):ap.error('Review IDs must be positive and cannot be used in offline recovery')
     if (a.continue_on_server_error or a.retry_unresolved_job) and (a.recover_only or a.prepare_only or a.smoke_test):
         ap.error('Server error continuation requires a normal online run')
     if a.limit<1 or (a.max_total_tokens is not None and a.max_total_tokens<1):ap.error('limit and explicit token cap must be positive')
@@ -42,7 +40,6 @@ def main():
         options=['--limit',str(a.limit),'--group-size',str(a.group_size)]
         if a.include_calibration:options.append('--include-calibration')
         if a.refresh_classification:options.append('--refresh-classification')
-        if a.review_appids:options.extend(['--review-appids',*map(str,a.review_appids)])
         if a.retry_failed:options.append('--retry-failed')
         run('model_jobs.py','prepare',*options);return
     else:
@@ -54,7 +51,6 @@ def main():
         if a.retry_failed:args.append('--retry-failed')
         if a.include_calibration:args.append('--include-calibration')
         if a.refresh_classification:args.append('--refresh-classification')
-        if a.review_appids:args.extend(['--review-appids',*map(str,a.review_appids)])
         if a.smoke_test:args.append('--smoke-test')
         if a.continue_on_server_error:args.append('--continue-on-server-error')
         if a.retry_unresolved_job:args.extend(['--retry-unresolved-job',a.retry_unresolved_job])

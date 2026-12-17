@@ -51,9 +51,6 @@ __pycache__/
 /runner/model_results.json
 /runner/usage.jsonl
 /runner/model_run.lock
-/runner/discover.lock
-/runner/discover.log
-/runner/discover.err.log
 /runner/raw/
 /runner/jobs_*.jsonl
 /runner/model_plan_*.json
